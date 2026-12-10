@@ -1343,6 +1343,18 @@ final class MochiView: NSView {
         guard antigravityUsage != nil, antigravityRunning || antigravityFront else { return false }
         return (claudeRunning && usage != nil) || (cursorRunning && cursorUsage != nil) || (kiroRunning && kiroUsage != nil)
     }
+    var currentDailyPace: DailyPace {
+        if (antigravityOnPill || showsMultiWithAntigravity), let antigravityUsage {
+            return antigravityUsage.dailyPace()
+        }
+        if let usage, shownHost == .claude || !cursorRunning {
+            return weeklyDailyPace(usedPercent: usage.week, resets: usage.weekResets)
+        }
+        if let cursorUsage {
+            return weeklyDailyPace(usedPercent: cursorUsage.percent, resets: cursorUsage.resets)
+        }
+        return .onPace
+    }
     var power: PowerReading?
     /// Where the usage label is drawn, so a click on it can be told from a click on her
     var usagePill: NSRect = .zero
@@ -1418,6 +1430,35 @@ final class MochiView: NSView {
         drawAccessory(currentLook.accessory ?? "none")
         if skins[skinIndex].name == "Halloween" { drawHalloweenCostume() }
         ctx.restoreGState()
+        let pace = currentDailyPace
+        if pace == .over {
+            // Sweat drop beside Mochi's right ear when over-using today
+            let sx = originX + petSize - 10, sy = originY + 8
+            let drop = NSBezierPath()
+            drop.move(to: NSPoint(x: sx + 5, y: sy))
+            drop.curve(to: NSPoint(x: sx + 9.5, y: sy + 9), controlPoint1: NSPoint(x: sx + 7, y: sy + 3.5), controlPoint2: NSPoint(x: sx + 9.5, y: sy + 6.5))
+            drop.curve(to: NSPoint(x: sx + 5, y: sy + 13.5), controlPoint1: NSPoint(x: sx + 9.5, y: sy + 11.5), controlPoint2: NSPoint(x: sx + 7.5, y: sy + 13.5))
+            drop.curve(to: NSPoint(x: sx + 0.5, y: sy + 9), controlPoint1: NSPoint(x: sx + 2.5, y: sy + 13.5), controlPoint2: NSPoint(x: sx + 0.5, y: sy + 11.5))
+            drop.curve(to: NSPoint(x: sx + 5, y: sy), controlPoint1: NSPoint(x: sx + 0.5, y: sy + 6.5), controlPoint2: NSPoint(x: sx + 3, y: sy + 3.5))
+            drop.close()
+            NSColor(hex: 0x5AC8FA).setFill()
+            drop.fill()
+        } else if pace == .under {
+            // Gold 4-point sparkle above Mochi's right ear when spare daily quota is available
+            let cx = originX + petSize - 8, cy = originY + 5
+            let star = NSBezierPath()
+            star.move(to: NSPoint(x: cx, y: cy - 7.5))
+            star.line(to: NSPoint(x: cx + 2, y: cy - 2))
+            star.line(to: NSPoint(x: cx + 7.5, y: cy))
+            star.line(to: NSPoint(x: cx + 2, y: cy + 2))
+            star.line(to: NSPoint(x: cx, y: cy + 7.5))
+            star.line(to: NSPoint(x: cx - 2, y: cy + 2))
+            star.line(to: NSPoint(x: cx - 7.5, y: cy))
+            star.line(to: NSPoint(x: cx - 2, y: cy - 2))
+            star.close()
+            NSColor(hex: 0xFFD43B).setFill()
+            star.fill()
+        }
         if autoMode { drawSparkles(around: NSPoint(x: originX + petSize / 2, y: originY + petSize / 2)) }
 
         // A count badge only when something needs you: no badge means nothing waits on you
@@ -1729,7 +1770,7 @@ final class MochiView: NSView {
     /// Claude's spark, Cursor's cube, and a battery. The percent stays beside each mark.
     /// A host with no reading yet keeps the last reading on the pill.
     private func drawUsagePill() {
-        enum Bit { case spark, cube, ghost, antigravity, battery(Int), text(String), dot }
+        enum Bit { case spark, cube, ghost, antigravity, battery(Int), text(String), dot, paceUp, paceDown }
         let mark = pillHost(front: shownHost, hasClaude: usage != nil, hasCursor: cursorUsage != nil,
                              cursorFresh: cursorUsageIsFresh(cursorUsage))
         var stress = 0
@@ -1790,6 +1831,8 @@ final class MochiView: NSView {
         }
         if !tail.isEmpty { rows.append(tail) }
         guard !rows.isEmpty else { return }
+        if currentDailyPace == .over { rows[0].append(.paceUp) }
+        else if currentDailyPace == .under { rows[0].append(.paceDown) }
 
         let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
         var gap: CGFloat = 4
@@ -1799,6 +1842,7 @@ final class MochiView: NSView {
             case .spark, .battery: return 16
             case .cube, .ghost, .antigravity: return 14
             case .dot: return 3
+            case .paceUp, .paceDown: return 9
             case .text(let words): return (words as NSString).size(withAttributes: [.font: font]).width
             }
         }
@@ -1842,6 +1886,22 @@ final class MochiView: NSView {
                 case .battery(let percent): drawPillBattery(percent, in: NSRect(x: x, y: y, width: 16, height: 16))
                 case .dot:
                     NSBezierPath(ovalIn: NSRect(x: x, y: y + 6.5, width: 3, height: 3)).fill()
+                case .paceUp:
+                    let tri = NSBezierPath()
+                    tri.move(to: NSPoint(x: x + 4.5, y: y + 3.5))
+                    tri.line(to: NSPoint(x: x + 9, y: y + 11.5))
+                    tri.line(to: NSPoint(x: x, y: y + 11.5))
+                    tri.close()
+                    NSColor.white.setFill()
+                    tri.fill()
+                case .paceDown:
+                    let tri = NSBezierPath()
+                    tri.move(to: NSPoint(x: x, y: y + 4.5))
+                    tri.line(to: NSPoint(x: x + 9, y: y + 4.5))
+                    tri.line(to: NSPoint(x: x + 4.5, y: y + 12.5))
+                    tri.close()
+                    NSColor.white.setFill()
+                    tri.fill()
                 case .text(let words):
                     let text = NSAttributedString(string: words, attributes: [.font: font, .foregroundColor: NSColor.white])
                     text.draw(at: NSPoint(x: x, y: y + 1))
@@ -5544,6 +5604,19 @@ struct AntigravityGroup: Equatable, Codable {
     var usedPercent: Int { buckets.map(\.usedPercent).max() ?? 0 }
 }
 
+enum DailyPace { case over, onPace, under }
+
+func weeklyDailyPace(usedPercent: Int, resets: Date?, now: Date = Date()) -> DailyPace {
+    guard let resets else { return .onPace }
+    let cycle: TimeInterval = 7 * 86_400
+    let left = max(0, min(cycle, resets.timeIntervalSince(now)))
+    let expected = Int(((1.0 - left / cycle) * 100).rounded())
+    let delta = usedPercent - expected
+    if delta > 12 { return .over }
+    if delta < -12 { return .under }
+    return .onPace
+}
+
 /// Account quota usage from `agy usage --json`, persisted in ~/.claude/mochi/antigravity-usage.json
 struct AntigravityUsage: Equatable, Codable {
     var groups: [AntigravityGroup]
@@ -5556,6 +5629,15 @@ struct AntigravityUsage: Equatable, Codable {
 
     /// Stress / color level: lowest-used group peak, so Mochi stays green while at least one pool is available
     var usedPercent: Int { groupUsedPercents.min() ?? 0 }
+
+    /// Daily pacing based on the usable group's weekly bucket
+    func dailyPace(now: Date = Date()) -> DailyPace {
+        let weekly = groups.compactMap { g -> AntigravityBucket? in
+            g.buckets.first { $0.window.lowercased() == "weekly" && $0.resetTime != nil }
+        }
+        guard let best = weekly.min(by: { $0.usedPercent < $1.usedPercent }) else { return .onPace }
+        return weeklyDailyPace(usedPercent: best.usedPercent, resets: best.resetTime, now: now)
+    }
 
     /// Compact label for multi-app pill (e.g. "37/100")
     var compactPillText: String {
