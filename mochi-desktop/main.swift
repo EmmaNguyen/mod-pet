@@ -879,7 +879,7 @@ let petSize = CGFloat(16) * scale
 
 /// The Agents box: each agent running now, with its task and how long it has run. It redraws as the runs change
 /// What a row's icons and links do
-enum AutomationAction { case open, hide, undo, pause, resume, confirmDelete, cancelDelete, delete, unhide, unhideAll, showHidden, closeHidden }
+enum AutomationAction { case open, hide, undo, pause, resume, confirmDelete, cancelDelete, delete, unhide, unhideAll, showHidden, closeHidden, closeBox }
 
 /// The icons a row offers on its right: open if it has a link, hide always, and for a Kiro Crew job pause or resume and delete
 func automationIcons(link: String?, key: String, kiroJob: String?, kiroPaused: Bool, canRunKiroCrew: Bool) -> [(String, AutomationAction, Bool)] {
@@ -948,12 +948,15 @@ final class AgentsBoxView: NSView {
         actionHits = []
         var y: CGFloat = 12
         let titleW = drawLine("Agents", .systemFont(ofSize: 13.5, weight: .semibold), .labelColor, x: pad, y: y + 2, width: 80, draw: draw)
-        if showingHidden { return renderHidden(from: y + 28, draw: draw) }
+        if showingHidden {
+            drawCloseCross(x: pad + inner - 22, y: y, draw: draw)
+            return renderHidden(from: y + 28, draw: draw)
+        }
         // The filters: All, then each app's badge
         filterRects = []
         var x = pad + titleW + 8
         let chipFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
-        for app in [nil, AutomationApp.claude, .cursor, .kiro] as [AutomationApp?] {
+        for app in [nil, AutomationApp.claude, .cursor, .kiro, .antigravity] as [AutomationApp?] {
             let w: CGFloat = app == nil ? drawLine("All", chipFont, .labelColor, x: 0, y: 0, width: 0, draw: false) + 14 : 24
             let rect = NSRect(x: x, y: y + 1, width: w, height: 20)
             let on = filter == app
@@ -966,8 +969,9 @@ final class AgentsBoxView: NSView {
             filterRects.append((rect, app))
             x += w + 4
         }
-        // Refresh as an icon on the right, the hidden count just before it
-        refreshRect = NSRect(x: pad + inner - 22, y: y, width: 22, height: 22)
+        // The cross on the far right closes the box; Refresh sits before it, and the hidden count before that
+        drawCloseCross(x: pad + inner - 22, y: y, draw: draw)
+        refreshRect = NSRect(x: pad + inner - 48, y: y, width: 22, height: 22)
         if draw {
             NSColor.labelColor.withAlphaComponent(0.06).setFill()
             NSBezierPath(roundedRect: refreshRect, xRadius: 6, yRadius: 6).fill()
@@ -1064,6 +1068,21 @@ final class AgentsBoxView: NSView {
     /// The icons a row offers: open if it has a link, hide always, and for a Kiro Crew job pause or resume and delete
     private func actions(for row: AutomationRow) -> [(String, AutomationAction, Bool)] {
         automationIcons(link: row.link, key: row.key, kiroJob: row.kiroJob, kiroPaused: row.kiroPaused, canRunKiroCrew: canRunKiroCrew)
+    }
+
+    /// The cross that closes the box: a 22-point target, drawn like the brief's
+    private func drawCloseCross(x: CGFloat, y: CGFloat, draw: Bool) {
+        let rect = NSRect(x: x, y: y, width: 22, height: 22)
+        if draw {
+            let cross = rect.insetBy(dx: 7, dy: 7)
+            let path = NSBezierPath()
+            path.move(to: NSPoint(x: cross.minX, y: cross.minY)); path.line(to: NSPoint(x: cross.maxX, y: cross.maxY))
+            path.move(to: NSPoint(x: cross.maxX, y: cross.minY)); path.line(to: NSPoint(x: cross.minX, y: cross.maxY))
+            path.lineWidth = 1.5
+            NSColor.secondaryLabelColor.setStroke()
+            path.stroke()
+        }
+        actionHits.append((rect, .closeBox, ""))
     }
 
     /// What kind of run a row is, in a word or two; scheduled tasks show none
@@ -1298,18 +1317,32 @@ final class MochiView: NSView {
     /// Kiro's credits, and whether Kiro is the app in front. The pill shows them only while it is
     var kiroUsage: KiroUsage?
     var kiroFront = false
-    /// Whether Kiro, Cursor and Claude are open
+    /// Antigravity's quota, and whether Antigravity is the app in front
+    var antigravityUsage: AntigravityUsage?
+    var antigravityFront = false
+    /// Whether Kiro, Antigravity, Cursor and Claude are open
     var kiroRunning = false
+    var antigravityRunning = false
     var cursorRunning = false
     var claudeRunning = false
     /// Kiro is on the pill while it is in front, and while it is open and the pill would otherwise show Cursor,
     /// or Claude's old reading with Claude closed
     var kiroOnPill: Bool {
-        kiroUsage != nil && (kiroFront || (kiroRunning && (shownHost == .cursor || !claudeRunning)))
+        !antigravityFront && kiroUsage != nil && (kiroFront || (kiroRunning && (shownHost == .cursor || !claudeRunning)))
+    }
+    /// Antigravity is on the pill while it is in front, or while it is open and neither Kiro nor Claude is in front
+    var antigravityOnPill: Bool {
+        !kiroFront && antigravityUsage != nil && (antigravityFront || (antigravityRunning && !kiroOnPill && (shownHost == .cursor || !claudeRunning)))
     }
     /// With Cursor open too, the pill shows Kiro and Cursor together
     var showsBoth: Bool { kiroOnPill && cursorRunning && cursorUsage != nil }
     var showsKiro: Bool { kiroOnPill && !showsBoth }
+    var showsAntigravity: Bool { antigravityOnPill && !kiroOnPill }
+    /// Antigravity is open alongside at least one other app (Claude, Cursor, or Kiro) that has a reading
+    var showsMultiWithAntigravity: Bool {
+        guard antigravityUsage != nil, antigravityRunning || antigravityFront else { return false }
+        return (claudeRunning && usage != nil) || (cursorRunning && cursorUsage != nil) || (kiroRunning && kiroUsage != nil)
+    }
     var power: PowerReading?
     /// Where the usage label is drawn, so a click on it can be told from a click on her
     var usagePill: NSRect = .zero
@@ -1357,7 +1390,15 @@ final class MochiView: NSView {
         // She looks tired from the usage still on the pill, or the battery below 30%
         let mark = pillHost(front: shownHost, hasClaude: usage != nil, hasCursor: cursorUsage != nil,
                              cursorFresh: cursorUsageIsFresh(cursorUsage))
-        let frontUsage = showsBoth ? max(kiroUsage?.usedPercent ?? 0, cursorUsage?.percent ?? 0) : showsKiro ? (kiroUsage?.usedPercent ?? 0) : mark == .cursor ? (cursorUsage?.percent ?? 0) : mark == .claude ? (usage.map { max($0.fiveHour, $0.week) } ?? 0) : 0
+        let frontUsage: Int = {
+            if showsMultiWithAntigravity {
+                return max(antigravityUsage?.usedPercent ?? 0,
+                           claudeRunning ? (usage.map { max($0.fiveHour, $0.week) } ?? 0) : 0,
+                           cursorRunning ? (cursorUsage?.percent ?? 0) : 0,
+                           kiroRunning ? (kiroUsage?.usedPercent ?? 0) : 0)
+            }
+            return showsBoth ? max(kiroUsage?.usedPercent ?? 0, cursorUsage?.percent ?? 0) : showsKiro ? (kiroUsage?.usedPercent ?? 0) : showsAntigravity ? (antigravityUsage?.usedPercent ?? 0) : mark == .cursor ? (cursorUsage?.percent ?? 0) : mark == .claude ? (usage.map { max($0.fiveHour, $0.week) } ?? 0) : 0
+        }()
         usageTired = max(frontUsage, power.map { 100 - $0.percent } ?? 0) >= 70
 
         let originX = (bounds.width - petSize) / 2
@@ -1392,9 +1433,9 @@ final class MochiView: NSView {
             drawCountCircle(taskMinutesLeft, color: NSColor(hex: 0x0A6CF0), at: NSPoint(x: originX + 4, y: originY + 6))
         }
         if unread > 0 { drawUnread(at: NSPoint(x: originX + 4, y: taskMinutesLeft == nil ? originY + 6 : originY + 24)) }
-        if usage != nil || cursorUsage != nil || power != nil || kiroOnPill {
+        if usage != nil || cursorUsage != nil || power != nil || kiroOnPill || antigravityOnPill {
             drawUsagePill()
-            if mark == .claude, !kiroOnPill, let minutesLeft = lowTimeMinutes(resets: usage?.fiveHourResets, now: Date()) {
+            if mark == .claude, !kiroOnPill, !antigravityOnPill, let minutesLeft = lowTimeMinutes(resets: usage?.fiveHourResets, now: Date()) {
                 drawCountdown(minutesLeft, at: NSPoint(x: usagePill.maxX - 1, y: usagePill.midY))
             }
         }
@@ -1688,31 +1729,57 @@ final class MochiView: NSView {
     /// Claude's spark, Cursor's cube, and a battery. The percent stays beside each mark.
     /// A host with no reading yet keeps the last reading on the pill.
     private func drawUsagePill() {
-        enum Bit { case spark, cube, ghost, battery(Int), text(String), dot }
+        enum Bit { case spark, cube, ghost, antigravity, battery(Int), text(String), dot }
         let mark = pillHost(front: shownHost, hasClaude: usage != nil, hasCursor: cursorUsage != nil,
                              cursorFresh: cursorUsageIsFresh(cursorUsage))
         var stress = 0
         var rows: [[Bit]] = []
-        if mark == .claude, !kiroOnPill, let usage {
+        if showsMultiWithAntigravity, let antigravityUsage {
+            var apps: [(Bit, Int)] = [(.antigravity, antigravityUsage.usedPercent)]
+            if claudeRunning, let usage { apps.append((.spark, max(usage.fiveHour, usage.week))) }
+            if cursorRunning, let cursorUsage { apps.append((.cube, cursorUsage.percent)) }
+            if kiroRunning, let kiroUsage { apps.append((.ghost, kiroUsage.usedPercent)) }
+            for (_, val) in apps { stress = max(stress, val) }
+            if let power { stress = max(stress, 100 - power.percent) }
+            if apps.count <= 2 {
+                var one: [Bit] = []
+                for (icon, val) in apps { one.append(icon); one.append(.text("\(val)")) }
+                if let power { one.append(.battery(power.percent)); one.append(.text("\(power.percent)")) }
+                rows = [one]
+            } else {
+                var r1: [Bit] = []
+                for (icon, val) in apps.prefix(3) { r1.append(icon); r1.append(.text("\(val)")) }
+                var r2: [Bit] = []
+                for (icon, val) in apps.dropFirst(3) { r2.append(icon); r2.append(.text("\(val)")) }
+                if let power { r2.append(.battery(power.percent)); r2.append(.text("\(power.percent)%")) }
+                rows = r2.isEmpty ? [r1] : [r1, r2]
+            }
+        } else if mark == .claude, !kiroOnPill, !antigravityOnPill, let usage {
             rows.append([.spark, .text("\(usage.fiveHour)%"), .dot, .text("\(usage.week)%")])
             stress = max(usage.fiveHour, usage.week)
         }
         var tail: [Bit] = []
         // Kiro shows percent used, like Cursor and Claude. With Kiro and Cursor both open they share the top row
         // and the battery goes below, since all three do not fit in her width
-        if showsBoth, let kiroUsage, let cursorUsage {
+        if showsMultiWithAntigravity {
+            // already built rows above
+        } else if showsBoth, let kiroUsage, let cursorUsage {
             rows.append([.ghost, .text("\(kiroUsage.usedPercent)%"), .dot, .cube, .text("\(cursorUsage.percent)%")])
             stress = max(kiroUsage.usedPercent, cursorUsage.percent)
         } else if showsKiro, let kiroUsage {
             tail.append(.ghost)
             tail.append(.text("\(kiroUsage.usedPercent)%"))
             stress = max(stress, kiroUsage.usedPercent)
+        } else if showsAntigravity, let antigravityUsage {
+            tail.append(.antigravity)
+            tail.append(.text("\(antigravityUsage.usedPercent)%"))
+            stress = max(stress, antigravityUsage.usedPercent)
         } else if mark == .cursor, let cursorUsage {
             tail.append(.cube)
             tail.append(.text("\(cursorUsage.percent)%"))
             stress = max(stress, cursorUsage.percent)
         }
-        if let power {
+        if !showsMultiWithAntigravity, let power {
             tail.append(.battery(power.percent))
             tail.append(.text("\(power.percent)%"))
             stress = max(stress, 100 - power.percent)
@@ -1726,7 +1793,7 @@ final class MochiView: NSView {
         func bitWidth(_ bit: Bit) -> CGFloat {
             switch bit {
             case .spark, .battery: return 16
-            case .cube, .ghost: return 14
+            case .cube, .ghost, .antigravity: return 14
             case .dot: return 3
             case .text(let words): return (words as NSString).size(withAttributes: [.font: font]).width
             }
@@ -1736,7 +1803,10 @@ final class MochiView: NSView {
         }
         // Kiro and Cursor together: one row with the battery, the % signs left out and the spacing tighter, as long as it
         // fits her width. Each number sits after its app's mark, so no dot is needed between them
-        if showsBoth, let kiroUsage, let cursorUsage, let power {
+        if showsMultiWithAntigravity {
+            gap = 3
+            pillPad = 12
+        } else if showsBoth, let kiroUsage, let cursorUsage, let power {
             let one: [Bit] = [.ghost, .text("\(kiroUsage.usedPercent)"), .cube, .text("\(cursorUsage.percent)"),
                               .battery(power.percent), .text("\(power.percent)")]
             gap = 3
@@ -1764,6 +1834,7 @@ final class MochiView: NSView {
                 case .spark: drawClaudeSpark(in: NSRect(x: x, y: y, width: 16, height: 16))
                 case .cube: drawCursorCube(in: NSRect(x: x, y: y, width: 14, height: 16), crease: Usage.color(stress).withAlphaComponent(0.9))
                 case .ghost: drawKiroGhost(in: NSRect(x: x, y: y, width: 14, height: 16), eyes: Usage.color(stress).withAlphaComponent(0.9))
+                case .antigravity: drawAntigravityMark(in: NSRect(x: x, y: y, width: 14, height: 16), color: .white)
                 case .battery(let percent): drawPillBattery(percent, in: NSRect(x: x, y: y, width: 16, height: 16))
                 case .dot:
                     NSBezierPath(ovalIn: NSRect(x: x, y: y + 6.5, width: 3, height: 3)).fill()
@@ -2504,6 +2575,14 @@ final class UsagePanelView: NSView {
     /// Kiro's credits. When this is on, the box shows them and nothing from Claude or Cursor
     var kiro: KiroUsage?
     var kiroMode = false
+    /// Antigravity's quota. When this is on, the box shows Antigravity's model group limits
+    var antigravity: AntigravityUsage?
+    var antigravityMode = false
+    /// Unified multi-app mode when Antigravity is open alongside Claude, Cursor, or Kiro
+    var multiAppMode = false
+    var multiClaude: Usage?
+    var multiCursor: CursorUsage?
+    var multiKiro: KiroUsage?
     /// Cursor's reading, when Kiro and Cursor are both open; it gets its own row under Kiro's
     var kiroCursor: CursorUsage?
     /// The Mac's power draw right now, and how much energy today has added up to
@@ -2532,7 +2611,9 @@ final class UsagePanelView: NSView {
 
     @discardableResult
     private func render(draw: Bool) -> CGFloat {
+        if multiAppMode, let antigravity { return renderMultiApp(antigravity, draw: draw) }
         if kiroMode, let kiro { return renderKiro(kiro, draw: draw) }
+        if antigravityMode, let antigravity { return renderAntigravity(antigravity, draw: draw) }
         let pad: CGFloat = 12
         let inner = Self.width - pad * 2
         var y: CGFloat = 10
@@ -2621,6 +2702,219 @@ final class UsagePanelView: NSView {
                                  x: pad, y: y, width: inner, draw: draw)
         }
         return drawStateLine(state: usageState(worst: worst), worst: worst, y: y, pad: pad, inner: inner, draw: draw)
+    }
+
+    private func drawCardShell(_ rect: NSRect, draw: Bool) {
+        guard draw else { return }
+        NSColor.labelColor.withAlphaComponent(0.055).setFill()
+        NSBezierPath(roundedRect: rect, xRadius: 10, yRadius: 10).fill()
+        NSColor.labelColor.withAlphaComponent(0.08).setStroke()
+        let border = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 10, yRadius: 10)
+        border.lineWidth = 0.75
+        border.stroke()
+    }
+
+    private func drawCompactHeader(title: String, subtitle: String, worst: Int, pad: CGFloat, inner: CGFloat, y: CGFloat, draw: Bool, icon: ((NSRect) -> Void)? = nil) -> CGFloat {
+        var tx = pad
+        if let icon {
+            if draw { icon(NSRect(x: pad, y: y + 1, width: 14, height: 16)) }
+            tx += 20
+        }
+        let titleW = drawLine(title, .systemFont(ofSize: 13, weight: .semibold), .labelColor, x: tx, y: y, width: inner * 0.45, draw: draw)
+        drawLine(subtitle, .systemFont(ofSize: 11.5), .tertiaryLabelColor, x: tx + titleW + 5, y: y + 1, width: 40, draw: draw)
+        let stateText = checking ? "Checking…" : usageState(worst: worst)
+        let stateColor = checking ? .secondaryLabelColor : Usage.color(worst)
+        let badgeFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        let badgeW = (stateText as NSString).size(withAttributes: [.font: badgeFont]).width + 14
+        let badgeRect = NSRect(x: pad + inner - badgeW, y: y - 1, width: badgeW, height: 18)
+        if draw {
+            stateColor.withAlphaComponent(0.16).setFill()
+            NSBezierPath(roundedRect: badgeRect, xRadius: 9, yRadius: 9).fill()
+            (stateText as NSString).draw(at: NSPoint(x: badgeRect.minX + 7, y: badgeRect.minY + 2),
+                                         withAttributes: [.font: badgeFont, .foregroundColor: stateColor])
+        }
+        return y + 24
+    }
+
+    private func drawSlimMetric(label: String, percent: Int, reset: String, x: CGFloat, y: CGFloat, width: CGFloat, draw: Bool) {
+        let pctColor: NSColor = percent > 0 ? .labelColor : .tertiaryLabelColor
+        let wLabel = drawLine(label, .systemFont(ofSize: 11), .secondaryLabelColor, x: x, y: y, width: 36, draw: draw)
+        drawLine("\(percent)%", .monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold), pctColor,
+                 x: x + wLabel + 4, y: y - 0.5, width: 34, draw: draw)
+        drawLine(reset, .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular), .tertiaryLabelColor,
+                 x: x + width - 46, y: y + 0.5, width: 46, align: .right, draw: draw)
+        if draw {
+            let track = NSRect(x: x, y: y + 16, width: width, height: 4)
+            NSColor.labelColor.withAlphaComponent(0.12).setFill()
+            NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2).fill()
+            if percent > 0 {
+                Usage.color(percent).setFill()
+                let filled = max(4, track.width * CGFloat(min(100, percent)) / 100)
+                NSBezierPath(roundedRect: NSRect(x: track.minX, y: track.minY, width: min(filled, track.width), height: 4),
+                             xRadius: 2, yRadius: 2).fill()
+            }
+        }
+    }
+
+    private func drawCompactFooter(y: CGFloat, pad: CGFloat, inner: CGFloat, draw: Bool) -> CGFloat {
+        var fx = pad
+        if let power {
+            let batColor = Usage.color(100 - power.percent)
+            if draw {
+                let bat = NSRect(x: fx, y: y + 5, width: 15, height: 10)
+                batColor.setStroke()
+                let body = NSBezierPath(roundedRect: NSRect(x: bat.minX, y: bat.minY + 1, width: 12, height: 8), xRadius: 2, yRadius: 2)
+                body.lineWidth = 1.1
+                body.stroke()
+                batColor.setFill()
+                NSBezierPath(roundedRect: NSRect(x: bat.minX + 1.8, y: bat.minY + 2.8, width: 8.4 * CGFloat(min(100, max(0, power.percent))) / 100, height: 4.4),
+                             xRadius: 1, yRadius: 1).fill()
+                NSBezierPath(roundedRect: NSRect(x: bat.maxX - 2.2, y: bat.minY + 3.5, width: 1.5, height: 3), xRadius: 0.5, yRadius: 0.5).fill()
+            }
+            fx += 19
+            let pw = drawLine("\(power.percent)%", .monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold), .labelColor,
+                              x: fx, y: y + 3, width: 42, draw: draw)
+            fx += pw + 4
+        }
+        let when = ["Checked ", "Last read ", "Updated "].reduce(footnote) { $0.hasPrefix($1) ? String($0.dropFirst($1.count)) : $0 }
+        if !checking, !when.isEmpty {
+            let prefix = power != nil ? "· " : ""
+            drawLine(prefix + when, .systemFont(ofSize: 11.5), .secondaryLabelColor, x: fx, y: y + 3, width: inner - (fx - pad) - 28, draw: draw)
+        }
+        refreshRect = NSRect(x: pad + inner - 22, y: y, width: 22, height: 22)
+        if draw {
+            NSColor.labelColor.withAlphaComponent(0.06).setFill()
+            NSBezierPath(roundedRect: refreshRect, xRadius: 6, yRadius: 6).fill()
+            drawSymbol("arrow.clockwise", in: refreshRect, color: .secondaryLabelColor, size: 11)
+        }
+        return y + 28
+    }
+
+    /// Unified multi-app box: single flat Antigravity card (no nested boxes/lines) + 2-column cards for Claude, Cursor, Kiro
+    private func renderMultiApp(_ agy: AntigravityUsage, draw: Bool) -> CGFloat {
+        let pad: CGFloat = 12
+        let inner = Self.width - pad * 2
+        let worst = max(agy.usedPercent,
+                        multiClaude.map { max($0.fiveHour, $0.week) } ?? 0,
+                        multiCursor?.percent ?? 0,
+                        multiKiro?.usedPercent ?? 0)
+        var y = drawCompactHeader(title: "Usage", subtitle: "used", worst: worst, pad: pad, inner: inner, y: 10, draw: draw)
+
+        // Single flat Antigravity card (no inner boxes or divider lines)
+        let cardPad: CGFloat = 9
+        let maxBuckets = agy.groups.map(\.buckets.count).max() ?? 1
+        let agyH: CGFloat = 46 + CGFloat(maxBuckets) * 28 + 4
+        drawCardShell(NSRect(x: pad, y: y, width: inner, height: agyH), draw: draw)
+        if draw { drawAntigravityMark(in: NSRect(x: pad + cardPad, y: y + 8, width: 13, height: 15), color: .labelColor) }
+        drawLine("Antigravity", .systemFont(ofSize: 12.5, weight: .semibold), .labelColor, x: pad + cardPad + 18, y: y + 8, width: inner - 40, draw: draw)
+        let agyCols = min(2, max(1, agy.groups.count))
+        let colGap: CGFloat = 12
+        let subW = (inner - cardPad * 2 - colGap * CGFloat(agyCols - 1)) / CGFloat(agyCols)
+        for (c, group) in agy.groups.prefix(2).enumerated() {
+            let gx = pad + cardPad + CGFloat(c) * (subW + colGap)
+            let shortGroup = group.name
+                .replacingOccurrences(of: " Models", with: "")
+                .replacingOccurrences(of: " models", with: "")
+                .replacingOccurrences(of: " and ", with: " & ")
+            drawLine(shortGroup, .systemFont(ofSize: 11.5, weight: .semibold), .labelColor, x: gx, y: y + 29, width: subW, draw: draw)
+            let ordered = group.buckets.sorted { ($0.window.lowercased() == "5h" ? 0 : 1) < ($1.window.lowercased() == "5h" ? 0 : 1) }
+            var by = y + 48
+            for bucket in ordered {
+                let win = bucket.window.lowercased() == "5h" ? "5h" : (bucket.window.lowercased() == "weekly" ? "Week" : clip(bucket.name, 6))
+                drawSlimMetric(label: win, percent: bucket.usedPercent, reset: Usage.until(bucket.resetTime) ?? "—",
+                               x: gx, y: by, width: subW, draw: draw)
+                by += 28
+            }
+        }
+        y += agyH + 8
+
+        // Other open apps in a 2-column card grid
+        enum AppCard { case claude(Usage), cursor(CursorUsage), kiro(KiroUsage) }
+        var cards: [AppCard] = []
+        if let multiClaude { cards.append(.claude(multiClaude)) }
+        if let multiCursor { cards.append(.cursor(multiCursor)) }
+        if let multiKiro { cards.append(.kiro(multiKiro)) }
+
+        let gridGap: CGFloat = 8
+        let cardW = (inner - gridGap) / 2
+        var idx = 0
+        while idx < cards.count {
+            let pair = Array(cards[idx..<min(idx + 2, cards.count)])
+            let rowH: CGFloat = pair.contains(where: { if case .claude = $0 { return true }; return false }) ? 86 : 74
+            for (c, card) in pair.enumerated() {
+                let cx = pad + CGFloat(c) * (cardW + gridGap)
+                drawCardShell(NSRect(x: cx, y: y, width: cardW, height: rowH), draw: draw)
+                switch card {
+                case .claude(let u):
+                    if draw { drawAppBadge(.claude, in: NSRect(x: cx + cardPad, y: y + 8, width: 14, height: 14)) }
+                    drawLine("Claude", .systemFont(ofSize: 12, weight: .semibold), .labelColor, x: cx + cardPad + 19, y: y + 8, width: cardW - 32, draw: draw)
+                    drawSlimMetric(label: "5h", percent: u.fiveHour, reset: Usage.until(u.fiveHourResets) ?? "—", x: cx + cardPad, y: y + 28, width: cardW - cardPad * 2, draw: draw)
+                    drawSlimMetric(label: "Week", percent: u.week, reset: Usage.until(u.weekResets) ?? "—", x: cx + cardPad, y: y + 56, width: cardW - cardPad * 2, draw: draw)
+                case .cursor(let cu):
+                    if draw { drawAppBadge(.cursor, in: NSRect(x: cx + cardPad, y: y + 8, width: 14, height: 14)) }
+                    drawLine("Cursor", .systemFont(ofSize: 12, weight: .semibold), .labelColor, x: cx + cardPad + 19, y: y + 8, width: cardW - 32, draw: draw)
+                    drawSlimMetric(label: "Week", percent: cu.percent, reset: Usage.until(cu.resets) ?? "—", x: cx + cardPad, y: y + 28, width: cardW - cardPad * 2, draw: draw)
+                    if !cu.spent.isEmpty {
+                        drawLine(cu.spent, .systemFont(ofSize: 10.5), .secondaryLabelColor, x: cx + cardPad, y: y + 54, width: cardW - cardPad * 2, draw: draw)
+                    }
+                case .kiro(let k):
+                    if draw { drawKiroGhostShape(in: NSRect(x: cx + cardPad, y: y + 7, width: 13, height: 15), body: .labelColor, eyes: .windowBackgroundColor) }
+                    drawLine("Kiro", .systemFont(ofSize: 12, weight: .semibold), .labelColor, x: cx + cardPad + 18, y: y + 8, width: cardW - 32, draw: draw)
+                    let days = k.daysLeft().map { "\($0)d" } ?? "—"
+                    drawSlimMetric(label: "Used", percent: k.usedPercent, reset: days, x: cx + cardPad, y: y + 28, width: cardW - cardPad * 2, draw: draw)
+                    drawLine("\(k.leftText) left", .systemFont(ofSize: 10.5), .secondaryLabelColor, x: cx + cardPad, y: y + 54, width: cardW - cardPad * 2, draw: draw)
+                }
+            }
+            y += rowH + 8
+            idx += 2
+        }
+
+        return drawCompactFooter(y: y, pad: pad, inner: inner, draw: draw)
+    }
+
+    /// Antigravity's box (v4): compact 2-column model group cards, status pill, and combined battery + time footer
+    private func renderAntigravity(_ agy: AntigravityUsage, draw: Bool) -> CGFloat {
+        let pad: CGFloat = 12
+        let inner = Self.width - pad * 2
+        let worst = agy.usedPercent
+        var y = drawCompactHeader(title: "Antigravity", subtitle: "used", worst: worst, pad: pad, inner: inner, y: 10, draw: draw) {
+            drawAntigravityMark(in: $0, color: .labelColor)
+        }
+
+        let cols = min(2, max(1, agy.groups.count))
+        let colGap: CGFloat = 8
+        let cardW = cols == 2 ? (inner - colGap) / 2 : inner
+        let cardPad: CGFloat = 9
+
+        var rowIndex = 0
+        while rowIndex < agy.groups.count {
+            let rowGroups = Array(agy.groups[rowIndex..<min(rowIndex + cols, agy.groups.count)])
+            let maxBuckets = rowGroups.map(\.buckets.count).max() ?? 1
+            let cardH: CGFloat = 24 + CGFloat(maxBuckets) * 28 + 4
+            for (c, group) in rowGroups.enumerated() {
+                let cx = pad + CGFloat(c) * (cardW + colGap)
+                drawCardShell(NSRect(x: cx, y: y, width: cardW, height: cardH), draw: draw)
+                let shortGroup = group.name
+                    .replacingOccurrences(of: " Models", with: "")
+                    .replacingOccurrences(of: " models", with: "")
+                    .replacingOccurrences(of: " and ", with: " & ")
+                drawLine(shortGroup, .systemFont(ofSize: 12, weight: .semibold), .labelColor,
+                         x: cx + cardPad, y: y + 7, width: cardW - cardPad * 2, draw: draw)
+
+                let ordered = group.buckets.sorted { ($0.window.lowercased() == "5h" ? 0 : 1) < ($1.window.lowercased() == "5h" ? 0 : 1) }
+                var by = y + 26
+                for bucket in ordered {
+                    let win = bucket.window.lowercased() == "5h" ? "5h" : (bucket.window.lowercased() == "weekly" ? "Week" : clip(bucket.name, 6))
+                    drawSlimMetric(label: win, percent: bucket.usedPercent, reset: Usage.until(bucket.resetTime) ?? "—",
+                                   x: cx + cardPad, y: by, width: cardW - cardPad * 2, draw: draw)
+                    by += 28
+                }
+            }
+            y += cardH + 8
+            rowIndex += cols
+        }
+
+        return drawCompactFooter(y: y, pad: pad, inner: inner, draw: draw)
     }
     // A click on Refresh asks for a fresh reading; anywhere else closes the box.
     // The click that opened the box is ignored, so it can stay up long enough to read.
@@ -3037,26 +3331,26 @@ final class BriefView: NSView {
         // The week: working time per day, Claude below and Cursor on top when both were active
         if !content.week.isEmpty {
             drawLine("This week", .systemFont(ofSize: 12, weight: .semibold), .secondaryLabelColor, x: pad, y: y, width: inner * 0.5, draw: draw)
-            let claudeLegend = content.duet ? NSColor(hex: 0xC97A8F) : NSColor(hex: 0xF4A259)
-            if content.week.contains(where: { $0.kiroSeconds > 0 }) {
-                // Claude · Cursor · Kiro, laid out from the right edge
-                let font = NSFont.systemFont(ofSize: 10)
-                var right = pad + inner
-                for (i, (name, color)) in [("Kiro", kiroTeal), ("Cursor", NSColor(hex: 0x7C6BB0)), ("Claude", claudeLegend)].enumerated() {
-                    if i > 0 {
-                        drawLine("·", font, .tertiaryLabelColor, x: right - 10, y: y + 1, width: 10, align: .center, draw: draw)
-                        right -= 10
-                    }
-                    let w = ceil((name as NSString).size(withAttributes: [.font: font]).width) + 1
-                    drawLine(name, font, color, x: right - w, y: y + 1, width: w, align: .right, draw: draw)
-                    right -= w
+            let agyBlue = NSColor(hex: 0x4DA3FF)
+            let claudeLegend = content.duet ? NSColor(hex: 0xE07A5F) : NSColor(hex: 0xF4A259)
+            let cursorGreen = NSColor(hex: 0x30C24B)
+            let hasAgy = content.week.contains { $0.antigravitySeconds > 0 }
+            let hasKiro = content.week.contains { $0.kiroSeconds > 0 }
+            var legendItems: [(String, NSColor)] = []
+            if hasAgy { legendItems.append(("Antigravity", agyBlue)) }
+            legendItems.append(("Claude", claudeLegend))
+            legendItems.append(("Cursor", hasAgy ? cursorGreen : NSColor(hex: 0x7C6BB0)))
+            if hasKiro { legendItems.append(("Kiro", kiroTeal)) }
+            let font = NSFont.systemFont(ofSize: 10)
+            var right = pad + inner
+            for (i, (name, color)) in legendItems.reversed().enumerated() {
+                if i > 0 {
+                    drawLine("·", font, .tertiaryLabelColor, x: right - 10, y: y + 1, width: 10, align: .center, draw: draw)
+                    right -= 10
                 }
-            } else {
-                drawLine("Claude", .systemFont(ofSize: 10), claudeLegend,
-                         x: pad, y: y + 1, width: inner, align: .right, draw: draw)
-                let cursorLegendX = pad + inner - 52
-                drawLine("·", .systemFont(ofSize: 10), .tertiaryLabelColor, x: cursorLegendX - 6, y: y + 1, width: 8, align: .center, draw: draw)
-                drawLine("Cursor", .systemFont(ofSize: 10), NSColor(hex: 0x7C6BB0), x: cursorLegendX, y: y + 1, width: 52, align: .right, draw: draw)
+                let w = ceil((name as NSString).size(withAttributes: [.font: font]).width) + 1
+                drawLine(name, font, color, x: right - w, y: y + 1, width: w, align: .right, draw: draw)
+                right -= w
             }
             y += 22
             let slot = inner / CGFloat(content.week.count)
@@ -3064,32 +3358,33 @@ final class BriefView: NSView {
             let baseY = y + 56
             for (i, bar) in content.week.enumerated() {
                 let x = pad + CGFloat(i) * slot
-                let height = bar.seconds > 0 ? max(3, CGFloat(bar.seconds) / CGFloat(peak) * 56) : 0
+                let height = bar.seconds > 0 ? max(4, CGFloat(bar.seconds) / CGFloat(peak) * 56) : 0
                 let barW = slot * 0.6
                 let barX = x + slot * 0.2
-                if draw, height > 0 {
-                    let claudeH = height * CGFloat(bar.claudeSeconds) / CGFloat(max(1, bar.seconds))
-                    let kiroH = height * CGFloat(bar.kiroSeconds) / CGFloat(max(1, bar.seconds))
-                    let cursorH = height - claudeH - kiroH
-                    let claudeColor = content.duet
-                        ? (bar.isToday ? NSColor(hex: 0x3D2C3A) : NSColor(hex: 0xC97A8F))
-                        : (bar.isToday ? NSColor(hex: 0x3B2A20) : NSColor(hex: 0xF4A259))
-                    if claudeH > 0 {
-                        claudeColor.setFill()
-                        NSBezierPath(roundedRect: NSRect(x: barX, y: baseY - claudeH, width: barW, height: claudeH), xRadius: 4, yRadius: 4).fill()
-                    }
-                    if cursorH > 0.5 {
-                        NSColor(hex: 0x7C6BB0).setFill()
-                        let cursorY = baseY - height + kiroH
-                        let corners = claudeH > 0 ? 0 : 4
-                        NSBezierPath(roundedRect: NSRect(x: barX, y: cursorY, width: barW, height: cursorH),
-                                     xRadius: CGFloat(corners), yRadius: CGFloat(corners)).fill()
-                    }
-                    if kiroH > 0.5 {
-                        kiroTeal.setFill()
-                        let corners = claudeH > 0 || cursorH > 0.5 ? 0 : 4
-                        NSBezierPath(roundedRect: NSRect(x: barX, y: baseY - height, width: barW, height: kiroH),
-                                     xRadius: CGFloat(corners), yRadius: CGFloat(corners)).fill()
+                if draw {
+                    if height > 0 {
+                        let agyH = height * CGFloat(bar.antigravitySeconds) / CGFloat(max(1, bar.seconds))
+                        let claudeH = height * CGFloat(bar.claudeSeconds) / CGFloat(max(1, bar.seconds))
+                        let kiroH = height * CGFloat(bar.kiroSeconds) / CGFloat(max(1, bar.seconds))
+                        let cursorH = max(0, height - agyH - claudeH - kiroH)
+                        NSGraphicsContext.saveGraphicsState()
+                        NSBezierPath(roundedRect: NSRect(x: barX, y: baseY - height, width: barW, height: height), xRadius: 5, yRadius: 5).addClip()
+                        var curY = baseY
+                        let segments: [(CGFloat, NSColor)] = [
+                            (agyH, agyBlue),
+                            (claudeH, claudeLegend),
+                            (cursorH, hasAgy ? cursorGreen : NSColor(hex: 0x7C6BB0)),
+                            (kiroH, kiroTeal),
+                        ]
+                        for (segH, segColor) in segments where segH > 0.3 {
+                            segColor.setFill()
+                            NSRect(x: barX, y: curY - segH, width: barW, height: segH).fill()
+                            curY -= segH
+                        }
+                        NSGraphicsContext.restoreGraphicsState()
+                    } else {
+                        NSColor.labelColor.withAlphaComponent(0.1).setFill()
+                        NSBezierPath(roundedRect: NSRect(x: barX, y: baseY - 3, width: barW, height: 3), xRadius: 1.5, yRadius: 1.5).fill()
                     }
                 }
                 drawLine(bar.label, .systemFont(ofSize: 11, weight: bar.isToday ? .semibold : .regular),
@@ -4026,6 +4321,8 @@ struct BriefBar {
     let isToday: Bool
     /// Kiro's share, drawn on top of Cursor's
     var kiroSeconds = 0
+    /// Antigravity's share
+    var antigravitySeconds = 0
 }
 /// A chat in the top list, with its working time today
 
@@ -4094,7 +4391,7 @@ func latestSessions(_ chats: [Chat], limit: Int = 7) -> [Chat] {
 
 /// The morning brief ("morning") or the 6 PM wrap-up ("evening"): big numbers first, then what needs you, the week and the top chats
 func briefContent(kind: String, chats: [Chat], log: DayLog, now: Date, offer: ResetOffer?, cursorByDay: [String: Int]? = nil, kiro: KiroBrief? = nil,
-                  automations: AutomationSnapshot? = nil, hiddenCount: Int = 0) -> BriefContent {
+                  antigravity: AntigravityBrief? = nil, automations: AutomationSnapshot? = nil, hiddenCount: Int = 0) -> BriefContent {
     // Duet's soft pastels: rose for what needs you, blue for what runs, sage for what is done
     // Light tints in Light mode, deep tints in Dark mode, so they follow the Mac's appearance
     let red = (ink: adaptiveColor(NSColor(hex: 0x7A4658), NSColor(hex: 0xF3C9D6)), fill: adaptiveColor(NSColor(hex: 0xF6D9D5), NSColor(hex: 0x4A2E36)))
@@ -4117,10 +4414,11 @@ func briefContent(kind: String, chats: [Chat], log: DayLog, now: Date, offer: Re
         let yesterdayDate = now.addingTimeInterval(-86_400)
         let yesterdayKey = dayKey(yesterdayDate)
         let transcripts = cursorByDay ?? cursorTranscriptSecondsByDay(containing: yesterdayDate)
-        let yesterday = dayWorkingTotal(on: yesterdayKey, log: log, cursorTranscripts: transcripts, kiroByDay: kiro?.secondsByDay)
+        let yesterday = dayWorkingTotal(on: yesterdayKey, log: log, cursorTranscripts: transcripts, kiroByDay: kiro?.secondsByDay, antigravityByDay: antigravity?.secondsByDay)
+        let runningCount = running.count + (antigravity?.sessions.filter { $0.status == .running }.count ?? 0) + (kiro?.sessions.filter { $0.status == .running }.count ?? 0)
         content.stats = [
             BriefStat(value: "\(waiting.count)", label: "Waiting", ink: red.ink, fill: red.fill),
-            BriefStat(value: "\(running.count)", label: "Running", ink: blue.ink, fill: blue.fill),
+            BriefStat(value: "\(runningCount)", label: "Running", ink: blue.ink, fill: blue.fill),
             BriefStat(value: clockText(yesterday), label: "Yesterday", ink: green.ink, fill: green.fill),
         ]
     } else {
@@ -4128,7 +4426,7 @@ func briefContent(kind: String, chats: [Chat], log: DayLog, now: Date, offer: Re
         let transcripts = cursorByDay ?? cursorTranscriptSecondsByDay(containing: now)
         let todayKey = dayKey(now)
         let today = log[todayKey] ?? DayRecord()
-        let todayWorking = dayWorkingTotal(on: todayKey, log: log, cursorTranscripts: transcripts, kiroByDay: kiro?.secondsByDay)
+        let todayWorking = dayWorkingTotal(on: todayKey, log: log, cursorTranscripts: transcripts, kiroByDay: kiro?.secondsByDay, antigravityByDay: antigravity?.secondsByDay)
         content.headline = (clockText(todayWorking), "working today · \(clockText(waited(today))) waiting for you")
         content.workingToday = todayWorking
         content.waitingToday = waited(today)
@@ -4144,8 +4442,9 @@ func briefContent(kind: String, chats: [Chat], log: DayLog, now: Date, offer: Re
             let claude = dayWorking(record, host: .claude)
             let cursor = cursorWorking(on: key, log: log, transcriptTotals: transcripts)
             let kiroTime = kiro?.secondsByDay[key] ?? 0
-            return BriefBar(label: names.string(from: date), seconds: claude + cursor + kiroTime,
-                            claudeSeconds: claude, cursorSeconds: cursor, isToday: key == todayKey, kiroSeconds: kiroTime)
+            let agyTime = antigravity?.secondsByDay[key] ?? 0
+            return BriefBar(label: names.string(from: date), seconds: claude + cursor + kiroTime + agyTime,
+                            claudeSeconds: claude, cursorSeconds: cursor, isToday: key == todayKey, kiroSeconds: kiroTime, antigravitySeconds: agyTime)
         }
     }
     if kind == "morning", let automations {
@@ -4181,8 +4480,8 @@ func briefContent(kind: String, chats: [Chat], log: DayLog, now: Date, offer: Re
     if kind == "morning" || kind == "evening" {
         content.compact = true
         content.hiddenCount = hiddenCount
-        content.today = compactToday(chats: chats, kiro: kiro, automations: automations, now: now)
-        content.latest = compactLatest(chats: chats, kiro: kiro)
+        content.today = compactToday(chats: chats, kiro: kiro, antigravity: antigravity, automations: automations, now: now)
+        content.latest = compactLatest(chats: chats, kiro: kiro, antigravity: antigravity)
     }
     if let offer, let days = resetOfferDaysLeft(useBy: offer.useBy, now: now) {
         content.footer = "Reset offer: \(offer.count) left, \(days) day\(days == 1 ? "" : "s")"
@@ -4192,7 +4491,7 @@ func briefContent(kind: String, chats: [Chat], log: DayLog, now: Date, offer: Re
 
 /// The compact brief's Today: what is running now (agents and chats, each once), then today's schedule in time order,
 /// then runs missed yesterday and agents that finished in the last day
-func compactToday(chats: [Chat], kiro: KiroBrief?, automations: AutomationSnapshot?, now: Date, limit: Int = 6) -> [BriefRow] {
+func compactToday(chats: [Chat], kiro: KiroBrief?, antigravity: AntigravityBrief? = nil, automations: AutomationSnapshot?, now: Date, limit: Int = 6) -> [BriefRow] {
     var rows: [BriefRow] = []
     var runningChats = chats.filter { $0.status == .running }
     for run in automations?.agentRuns ?? [] where run.tone == .running {
@@ -4203,6 +4502,10 @@ func compactToday(chats: [Chat], kiro: KiroBrief?, automations: AutomationSnapsh
             let id = "cursor-" + run.key.dropFirst("cursor:agent:".count)
             runningChats.removeAll { $0.id == id }
         }
+    }
+    for session in antigravity?.sessions ?? [] where session.status == .running {
+        rows.append(BriefRow(left: clip(session.title, 34), right: "now", dot: .clear, link: "mochi-app://" + antigravityBundleID,
+                             app: .antigravity, rightColor: automationToneColor(.running)))
     }
     for chat in runningChats {
         rows.append(BriefRow(left: clip(briefTitle(chat.title), 34), right: "now", dot: .clear, link: chat.link,
@@ -4241,21 +4544,27 @@ func compactToday(chats: [Chat], kiro: KiroBrief?, automations: AutomationSnapsh
     return Array(rows.prefix(limit))
 }
 
-/// The compact brief's Latest: the three chats you touched last that are not running, from Claude, Cursor and Kiro
-func compactLatest(chats: [Chat], kiro: KiroBrief?, limit: Int = 3) -> [BriefRow] {
+/// The compact brief's Latest: the chats you touched last that are not running, from Antigravity, Claude, Cursor and Kiro
+func compactLatest(chats: [Chat], kiro: KiroBrief?, antigravity: AntigravityBrief? = nil, limit: Int = 4) -> [BriefRow] {
     let idle = chats.filter { $0.status != .running }
-    let others = latestSessions(idle).map { chat in
+    var items: [(at: Double, row: BriefRow)] = latestSessions(idle, limit: limit).map { chat in
         (at: chat.updatedAt,
          row: BriefRow(left: clip(briefTitle(chat.title), 34), right: ago(chat.updatedAt), dot: chat.status.color, link: chat.link,
-                       chatID: chat.id, app: chat.host == .cursor ? .cursor : .claude),
-         app: chat.host == .cursor ? 1 : 0)
+                       chatID: chat.id, app: chat.host == .cursor ? .cursor : .claude))
     }
-    let kiroIdle = (kiro?.sessions ?? []).filter { $0.status != .running }
-    return mergeLatestWithKiro(others, kiro: kiroIdle, limit: limit).map { row in
-        guard row.kiro else { return row }
-        let when = row.right.split(separator: "·").last.map { $0.trimmingCharacters(in: .whitespaces) } ?? row.right
-        return BriefRow(left: clip(briefTitle(row.left), 34), right: when, dot: .clear, link: row.link, app: .kiro)
+    for session in (kiro?.sessions ?? []) where session.status != .running {
+        let ms = session.updatedAt.timeIntervalSince1970 * 1000
+        items.append((at: ms,
+                      row: BriefRow(left: clip(briefTitle(session.title), 34), right: ago(ms), dot: .clear,
+                                    link: kiroSessionLink(session), app: .kiro)))
     }
+    for session in (antigravity?.sessions ?? []) where session.status != .running {
+        let ms = session.updatedAt.timeIntervalSince1970 * 1000
+        items.append((at: ms,
+                      row: BriefRow(left: clip(briefTitle(session.title), 34), right: ago(ms), dot: .clear,
+                                    link: "mochi-app://" + antigravityBundleID, app: .antigravity)))
+    }
+    return Array(items.sorted { $0.at > $1.at }.prefix(limit).map(\.row))
 }
 
 /// A time as words: "3h 40m", "22m", or "under a minute"
@@ -5168,6 +5477,155 @@ func readKiroUsage(logs: URL = FileManager.default.homeDirectoryForCurrentUser
     return best
 }
 
+// MARK: - Antigravity usage, from `agy usage --json`
+
+let antigravityBundleID = "com.google.antigravity"
+
+/// Antigravity itself, or one of its helpers
+func isAntigravityBundle(_ bundleID: String?, appName: String? = nil) -> Bool {
+    if let bundleID, bundleID == antigravityBundleID || bundleID.hasPrefix(antigravityBundleID + ".") {
+        return true
+    }
+    if let appName, appName == "Antigravity" || appName.hasPrefix("Antigravity ") {
+        return true
+    }
+    return false
+}
+
+/// One quota bucket inside an Antigravity model group (for example, Gemini Models weekly limit)
+struct AntigravityBucket: Equatable, Codable {
+    var id: String
+    var name: String
+    var window: String
+    var remainingFraction: Double
+    var resetTime: Date?
+
+    var usedPercent: Int {
+        min(100, max(0, Int(((1.0 - remainingFraction) * 100).rounded())))
+    }
+}
+
+struct AntigravityGroup: Equatable, Codable {
+    var name: String
+    var description: String
+    var buckets: [AntigravityBucket]
+}
+
+/// Account quota usage from `agy usage --json`, persisted in ~/.claude/mochi/antigravity-usage.json
+struct AntigravityUsage: Equatable, Codable {
+    var groups: [AntigravityGroup]
+    var at: Date
+
+    var allBuckets: [AntigravityBucket] { groups.flatMap(\.buckets) }
+
+    /// Highest used percent across all reported model buckets
+    var usedPercent: Int { allBuckets.map(\.usedPercent).max() ?? 0 }
+
+    static var cacheFile: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/mochi/antigravity-usage.json")
+    }
+
+    static func read() -> AntigravityUsage? {
+        guard let data = try? Data(contentsOf: cacheFile) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try? decoder.decode(AntigravityUsage.self, from: data)
+    }
+
+    func save() {
+        let folder = Self.cacheFile.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        if let data = try? encoder.encode(self) {
+            try? data.write(to: Self.cacheFile)
+        }
+    }
+}
+
+/// Smooth curved Antigravity arch mark, drawn in a flipped view
+func drawAntigravityMark(in rect: NSRect, color: NSColor) {
+    let sx = rect.width / 14, sy = rect.height / 16
+    func pt(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: rect.minX + x * sx, y: rect.minY + y * sy) }
+    let path = NSBezierPath()
+    path.move(to: pt(7.0, 2.0))
+    path.curve(to: pt(12.4, 13.2), controlPoint1: pt(9.2, 2.0), controlPoint2: pt(10.7, 9.6))
+    path.curve(to: pt(11.0, 13.6), controlPoint1: pt(12.8, 13.7), controlPoint2: pt(11.9, 14.0))
+    path.curve(to: pt(7.0, 8.6), controlPoint1: pt(9.6, 12.5), controlPoint2: pt(8.5, 8.6))
+    path.curve(to: pt(3.0, 13.6), controlPoint1: pt(5.5, 8.6), controlPoint2: pt(4.4, 12.5))
+    path.curve(to: pt(1.6, 13.2), controlPoint1: pt(2.1, 14.0), controlPoint2: pt(1.2, 13.7))
+    path.curve(to: pt(7.0, 2.0), controlPoint1: pt(3.3, 9.6), controlPoint2: pt(4.8, 2.0))
+    path.close()
+    color.setFill()
+    path.fill()
+}
+
+func agyToolPath() -> String? {
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+    let candidates = [
+        "\(home)/.local/bin/agy",
+        "/usr/local/bin/agy",
+        "/opt/homebrew/bin/agy",
+        "/Applications/Antigravity.app/Contents/Resources/app/bin/agy",
+    ]
+    return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
+}
+
+func parseAntigravityUsage(data: Data, at: Date = Date()) -> AntigravityUsage? {
+    guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let command = root["command"] as? [String: Any],
+          let payload = command["data"] as? [String: Any],
+          let rawGroups = payload["groups"] as? [[String: Any]] else { return nil }
+    let isoFrac = ISO8601DateFormatter()
+    isoFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let isoPlain = ISO8601DateFormatter()
+
+    var groups: [AntigravityGroup] = []
+    for rawGroup in rawGroups {
+        let groupName = rawGroup["name"] as? String ?? "Antigravity"
+        let groupDesc = rawGroup["description"] as? String ?? ""
+        let rawBuckets = rawGroup["buckets"] as? [[String: Any]] ?? []
+        var buckets: [AntigravityBucket] = []
+        for rawBucket in rawBuckets {
+            guard let remaining = jsonNumber(rawBucket["remaining_fraction"]) else { continue }
+            let id = rawBucket["id"] as? String ?? groupName
+            let name = rawBucket["name"] as? String ?? "Limit"
+            let window = rawBucket["window"] as? String ?? ""
+            let reset = (rawBucket["reset_time"] as? String).flatMap { isoFrac.date(from: $0) ?? isoPlain.date(from: $0) }
+            buckets.append(AntigravityBucket(id: id, name: name, window: window,
+                                             remainingFraction: min(1, max(0, remaining)), resetTime: reset))
+        }
+        if !buckets.isEmpty {
+            groups.append(AntigravityGroup(name: groupName, description: groupDesc, buckets: buckets))
+        }
+    }
+    guard !groups.isEmpty else { return nil }
+    return AntigravityUsage(groups: groups, at: at)
+}
+
+func fetchAntigravityUsage() -> AntigravityUsage? {
+    guard let tool = agyToolPath() else { return nil }
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: tool)
+    process.arguments = ["usage", "--json"]
+    process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+    let pipe = Pipe()
+    let errors = Pipe()
+    process.standardOutput = pipe
+    process.standardError = errors
+    process.standardInput = FileHandle.nullDevice
+    do { try process.run() } catch { return nil }
+    let killer = DispatchWorkItem { if process.isRunning { process.terminate() } }
+    DispatchQueue.global().asyncAfter(deadline: .now() + 10, execute: killer)
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    _ = errors.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    killer.cancel()
+    guard process.terminationStatus == 0, let parsed = parseAntigravityUsage(data: data) else { return nil }
+    parsed.save()
+    return parsed
+}
+
 // MARK: - Kiro credits between Kiro's own readings
 
 let kiroLogsFolder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Kiro/logs")
@@ -5259,7 +5717,7 @@ final class KiroLiveCredits {
 
 // MARK: - Agents, schedules and automations from Claude, Cursor and Kiro
 
-enum AutomationApp: Equatable { case claude, cursor, kiro }
+enum AutomationApp: Equatable { case claude, cursor, kiro, antigravity }
 
 /// A task an app runs on a schedule. Claude's come from the desktop app's `scheduled-tasks.json`, Kiro's from Kiro Crew's `crons.json`
 struct ScheduledTask {
@@ -5664,8 +6122,17 @@ func readAutomationSources() -> AutomationSources {
 
 enum AutomationTone { case running, upcoming, ok, missed, muted }
 
-func appKey(_ app: AutomationApp) -> String { app == .claude ? "claude" : app == .cursor ? "cursor" : "kiro" }
-func automationApp(_ key: String) -> AutomationApp? { ["claude": .claude, "cursor": .cursor, "kiro": .kiro][key] }
+func appKey(_ app: AutomationApp) -> String {
+    switch app {
+    case .claude: return "claude"
+    case .cursor: return "cursor"
+    case .kiro: return "kiro"
+    case .antigravity: return "antigravity"
+    }
+}
+func automationApp(_ key: String) -> AutomationApp? {
+    ["claude": .claude, "cursor": .cursor, "kiro": .kiro, "antigravity": .antigravity][key]
+}
 func taskKey(_ task: ScheduledTask) -> String { appKey(task.app) + ":task:" + task.id }
 
 /// Something hidden from Mochi. It still runs in its app; Mochi only stops showing it. Kept with its name, so the
@@ -5887,6 +6354,33 @@ func automationToneColor(_ tone: AutomationTone) -> NSColor {
 
 /// The app's mark on a small rounded square in its own colour
 func drawAppBadge(_ app: AutomationApp, in rect: NSRect) {
+    if app == .antigravity {
+        NSColor.white.setFill()
+        let badge = NSBezierPath(roundedRect: rect, xRadius: rect.width * 0.28, yRadius: rect.width * 0.28)
+        badge.fill()
+        NSColor.black.withAlphaComponent(0.12).setStroke()
+        badge.lineWidth = 0.6
+        badge.stroke()
+        let icon = rect.insetBy(dx: rect.width * 0.18, dy: rect.height * 0.16)
+        let sx = icon.width / 14, sy = icon.height / 16
+        func pt(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: icon.minX + x * sx, y: icon.minY + y * sy) }
+        let path = NSBezierPath()
+        path.move(to: pt(7.0, 2.0))
+        path.curve(to: pt(12.4, 13.2), controlPoint1: pt(9.2, 2.0), controlPoint2: pt(10.7, 9.6))
+        path.curve(to: pt(11.0, 13.6), controlPoint1: pt(12.8, 13.7), controlPoint2: pt(11.9, 14.0))
+        path.curve(to: pt(7.0, 8.6), controlPoint1: pt(9.6, 12.5), controlPoint2: pt(8.5, 8.6))
+        path.curve(to: pt(3.0, 13.6), controlPoint1: pt(5.5, 8.6), controlPoint2: pt(4.4, 12.5))
+        path.curve(to: pt(1.6, 13.2), controlPoint1: pt(2.1, 14.0), controlPoint2: pt(1.2, 13.7))
+        path.curve(to: pt(7.0, 2.0), controlPoint1: pt(3.3, 9.6), controlPoint2: pt(4.8, 2.0))
+        path.close()
+        if let grad = NSGradient(colors: [NSColor(hex: 0x3B82F6), NSColor(hex: 0x34A853), NSColor(hex: 0xFBBC04), NSColor(hex: 0xEA4335)]) {
+            grad.draw(in: path, angle: 65)
+        } else {
+            NSColor(hex: 0x3B82F6).setFill()
+            path.fill()
+        }
+        return
+    }
     let fill: NSColor = app == .claude ? NSColor(hex: 0xD97757) : app == .cursor ? NSColor(hex: 0x1E1E1E) : NSColor(hex: 0x7C4DFF)
     fill.setFill()
     NSBezierPath(roundedRect: rect, xRadius: rect.width * 0.28, yRadius: rect.width * 0.28).fill()
@@ -5896,7 +6390,73 @@ func drawAppBadge(_ app: AutomationApp, in rect: NSRect) {
     case .claude: drawClaudeSpark(in: icon)
     case .cursor: drawCursorCube(in: NSRect(x: icon.minX + icon.width * 0.06, y: icon.minY, width: icon.width * 0.88, height: icon.height), crease: fill)
     case .kiro: drawKiroGhostShape(in: icon, body: .white, eyes: fill)
+    case .antigravity: break
     }
+}
+
+// MARK: - Antigravity sessions, for the morning brief and the wrap-up
+
+struct AntigravitySession {
+    let id: String
+    let title: String
+    let status: Status
+    let updatedAt: Date
+}
+
+struct AntigravityBrief {
+    let sessions: [AntigravitySession]
+    let secondsByDay: [String: Int]
+    static let empty = AntigravityBrief(sessions: [], secondsByDay: [:])
+}
+
+func parseAntigravityTimestamp(_ raw: String?) -> Date? {
+    guard let raw, !raw.isEmpty else { return nil }
+    let normalized = raw.replacingOccurrences(of: " ", with: "T")
+    let isoFrac = ISO8601DateFormatter()
+    isoFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    if let d = isoFrac.date(from: normalized) { return d }
+    let isoPlain = ISO8601DateFormatter()
+    return isoPlain.date(from: normalized)
+}
+
+func readAntigravityBrief(now: Date = Date()) -> AntigravityBrief {
+    let db = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/antigravity/conversation_summaries.db")
+    guard FileManager.default.fileExists(atPath: db.path) else { return .empty }
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+    process.arguments = [
+        "-readonly", "-json", db.path,
+        "SELECT conversation_id, title, preview, last_user_input_time, last_modified_time, not_fully_idle, step_count FROM conversation_summaries WHERE parent_conversation_id = '' ORDER BY last_modified_time DESC LIMIT 40;"
+    ]
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    process.standardError = FileHandle.nullDevice
+    process.standardInput = FileHandle.nullDevice
+    do { try process.run() } catch { return .empty }
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    guard process.terminationStatus == 0,
+          let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return .empty }
+
+    var sessions: [AntigravitySession] = []
+    var secondsByDay: [String: Int] = [:]
+    for row in rows {
+        guard let id = row["conversation_id"] as? String,
+              let updatedAt = parseAntigravityTimestamp(row["last_modified_time"] as? String) else { continue }
+        let rawTitle = (row["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let preview = (row["preview"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = !rawTitle.isEmpty ? rawTitle : (!preview.isEmpty ? preview : "Antigravity chat")
+        let idleFlag = (row["not_fully_idle"] as? NSNumber)?.intValue ?? 0
+        let status: Status = (idleFlag != 0 && now.timeIntervalSince(updatedAt) < 300) ? .running : .ready
+        sessions.append(AntigravitySession(id: id, title: title, status: status, updatedAt: updatedAt))
+
+        let userAt = parseAntigravityTimestamp(row["last_user_input_time"] as? String)
+        let steps = (row["step_count"] as? NSNumber)?.intValue ?? 0
+        let span = userAt.map { Int(updatedAt.timeIntervalSince($0)) } ?? 0
+        let active = span > 15 ? min(3600, span) : min(1800, max(60, steps * 10))
+        secondsByDay[dayKey(updatedAt), default: 0] += active
+    }
+    return AntigravityBrief(sessions: sessions, secondsByDay: secondsByDay)
 }
 
 // MARK: - Kiro sessions, for the morning brief and the wrap-up
@@ -6398,10 +6958,10 @@ func dayWorking(_ record: DayRecord, host: CompanionHost) -> Int {
     }
 }
 
-/// All working time on a day: Claude, Cursor and Kiro. The morning brief's Yesterday and the wrap-up's today both use it
-func dayWorkingTotal(on day: String, log: DayLog, cursorTranscripts: [String: Int], kiroByDay: [String: Int]?) -> Int {
+/// All working time on a day: Claude, Cursor, Kiro and Antigravity. The morning brief's Yesterday and the wrap-up's today both use it
+func dayWorkingTotal(on day: String, log: DayLog, cursorTranscripts: [String: Int], kiroByDay: [String: Int]?, antigravityByDay: [String: Int]? = nil) -> Int {
     dayWorking(log[day] ?? DayRecord(), host: .claude) + cursorWorking(on: day, log: log, transcriptTotals: cursorTranscripts)
-        + (kiroByDay?[day] ?? 0)
+        + (kiroByDay?[day] ?? 0) + (antigravityByDay?[day] ?? 0)
 }
 /// Cursor working time for a day: live tally from Mochi, or transcript spans when Mochi was not open
 func cursorWorking(on day: String, log: DayLog, transcriptTotals: [String: Int]) -> Int {
@@ -6995,6 +7555,11 @@ final class Mochi: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     /// Kiro's credits, read from its log while Kiro is in front
     var kiroUsage: KiroUsage?
     var kiroBusy = false
+    /// Antigravity's quota, read from `agy usage --json`
+    var antigravityUsage: AntigravityUsage?
+    var antigravityBusy = false
+    var antigravityCheckedAt: Date?
+    let antigravityQueue = DispatchQueue(label: "local.claude-mods.mochi.antigravity", qos: .utility)
     /// Counts Kiro's credits between its own readings, on its own queue
     let kiroLive = KiroLiveCredits()
     let kiroQueue = DispatchQueue(label: "local.claude-mods.mochi.kiro", qos: .utility)
@@ -7002,6 +7567,10 @@ final class Mochi: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     var kiroBriefCache: KiroBrief?
     var kiroBriefAt = Date.distantPast
     var kiroBriefBusy = false
+    /// Antigravity's chats and time for the briefs, re-read in the background at most every 30 seconds
+    var antigravityBriefCache: AntigravityBrief?
+    var antigravityBriefAt = Date.distantPast
+    var antigravityBriefBusy = false
     var cursorCheckedAt: Date?
     var cursorAttemptedAt: Date?
     var cursorFilePolledAt = Date.distantPast
@@ -7244,6 +7813,8 @@ func playAtTwoThirds(_ sound: NSSound?) {
         // Seed the pill from the last saved readings before the first network check
         if let known = Usage.read() { usage = known; view.usage = known }
         if let known = CursorUsage.read() { cursorUsage = known; view.cursorUsage = known }
+        if let known = AntigravityUsage.read() { antigravityUsage = known; view.antigravityUsage = known }
+        refreshAntigravityQuietly()
         followHost(NSWorkspace.shared.frontmostApplication)
         // Until Cursor or Claude has been in front this session, keep the last saved reading on the pill
         if view.shownHost == nil {
@@ -7257,6 +7828,13 @@ func playAtTwoThirds(_ sound: NSSound?) {
         // Kiro's credits follow each chat turn: checked every 3 seconds while Kiro is open
         Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             if self?.view.kiroRunning == true { self?.refreshKiroQuietly() }
+        }
+        // Antigravity quota: checked every minute while Antigravity is open (or every 3 minutes in background)
+        Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            if self.view.antigravityRunning || (self.antigravityCheckedAt.map { Date().timeIntervalSince($0) >= 180 } ?? true) {
+                self.refreshAntigravityQuietly()
+            }
         }
         look()
     }
@@ -7477,6 +8055,7 @@ func playAtTwoThirds(_ sound: NSSound?) {
         let switched = usageFront(bundleID: bundleID, appName: name, regular: regular)
         if switched == .same { return }
         setKiroFront(isKiroBundle(bundleID)) // Kiro changes only her pill; Claude and Cursor are handled below as before
+        setAntigravityFront(isAntigravityBundle(bundleID, appName: name))
         if switched == .cursor, host == .cursor { return }
         if switched == .claude, host == .claude { return }
         if switched == .other {
@@ -7513,7 +8092,9 @@ func playAtTwoThirds(_ sound: NSSound?) {
 
     /// Click the usage label: shows the numbers Mochi already has at once, then refreshes Claude and Cursor
     func showUsageDetails() {
+        if view.showsMultiWithAntigravity { showMultiAppDetails(); return }
         if view.kiroOnPill { showKiroDetails(); return }
+        if view.antigravityOnPill { showAntigravityDetails(); return }
         if let known = Usage.read() { usage = known; view.usage = known }
         if cursorUsage == nil { cursorUsage = CursorUsage.read() }
         renderUsagePanel(fresh: false, updating: true)
@@ -7559,18 +8140,171 @@ func playAtTwoThirds(_ sound: NSSound?) {
         if front { refreshKiroQuietly() }
     }
 
-    /// Notices Kiro and Cursor opening and closing. Kiro's credits are read when it opens; once closed, they leave the pill
+    /// Notices Kiro, Antigravity and Cursor opening and closing. Kiro's credits are read when it opens; once closed, they leave the pill
     func updateKiroRunning() {
         let kiro = !NSRunningApplication.runningApplications(withBundleIdentifier: kiroBundleID).isEmpty
+        let antigravity = !NSRunningApplication.runningApplications(withBundleIdentifier: antigravityBundleID).isEmpty
         let cursor = !NSRunningApplication.runningApplications(withBundleIdentifier: cursorBundleID).isEmpty
         let claude = !NSRunningApplication.runningApplications(withBundleIdentifier: claudeBundleID).isEmpty
         if view.cursorRunning != cursor { view.cursorRunning = cursor; view.needsDisplay = true }
         if view.claudeRunning != claude { view.claudeRunning = claude; view.needsDisplay = true }
+        if view.antigravityRunning != antigravity {
+            view.antigravityRunning = antigravity
+            view.needsDisplay = true
+            mochiLog(antigravity ? "Antigravity open" : "Antigravity closed")
+            if antigravity { refreshAntigravityQuietly(force: true) }
+        }
         if view.kiroRunning != kiro {
             view.kiroRunning = kiro
             view.needsDisplay = true
             mochiLog(kiro ? "Kiro open" : "Kiro closed")
             if kiro { refreshKiroQuietly() }
+        }
+    }
+
+    func setAntigravityFront(_ front: Bool) {
+        guard view.antigravityFront != front else { return }
+        view.antigravityFront = front
+        view.needsDisplay = true
+        mochiLog(front ? "pill: Antigravity" : "pill: Antigravity hidden")
+        if front { refreshAntigravityQuietly() }
+    }
+
+    func refreshAntigravityQuietly(force: Bool = false, _ done: ((Bool) -> Void)? = nil) {
+        if antigravityBusy { done?(false); return }
+        if !force, let last = antigravityCheckedAt, Date().timeIntervalSince(last) < 20 {
+            done?(true)
+            return
+        }
+        antigravityBusy = true
+        antigravityQueue.async { [weak self] in
+            let found = fetchAntigravityUsage()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.antigravityBusy = false
+                if let found {
+                    self.antigravityCheckedAt = Date()
+                    let changed = found != self.antigravityUsage
+                    self.antigravityUsage = found
+                    self.view.antigravityUsage = found
+                    self.view.needsDisplay = true
+                    if changed {
+                        mochiLog("antigravity usage \(found.usedPercent)%")
+                        self.updateOpenAntigravityBox(found)
+                        self.updateOpenMultiAppBox()
+                    }
+                }
+                done?(found != nil)
+            }
+        }
+    }
+
+    func updateOpenAntigravityBox(_ agy: AntigravityUsage) {
+        guard bubble.isVisible, bubbleFrame.scroll.documentView === usagePanel, usagePanel.antigravityMode, !usagePanel.checking else { return }
+        let clock = DateFormatter()
+        clock.dateFormat = Calendar.current.isDateInToday(agy.at) ? "h:mm a" : "d MMM, h:mm a"
+        usagePanel.antigravity = agy
+        usagePanel.footnote = "Updated \(clock.string(from: agy.at))"
+        usagePanel.needsDisplay = true
+    }
+
+    func showAntigravityDetails() {
+        renderAntigravityPanel(updating: true)
+        refreshAntigravityQuietly(force: true) { [weak self] ok in
+            self?.renderAntigravityPanel(updating: false, fresh: ok)
+        }
+    }
+
+    func updateOpenMultiAppBox() {
+        guard bubble.isVisible, bubbleFrame.scroll.documentView === usagePanel, usagePanel.multiAppMode, !usagePanel.checking,
+              let agy = antigravityUsage ?? AntigravityUsage.read() else { return }
+        let clock = DateFormatter()
+        clock.dateFormat = Calendar.current.isDateInToday(agy.at) ? "h:mm a" : "d MMM, h:mm a"
+        usagePanel.antigravity = agy
+        usagePanel.multiClaude = view.claudeRunning ? usage : nil
+        usagePanel.multiCursor = view.cursorRunning ? (cursorUsage ?? CursorUsage.read()) : nil
+        usagePanel.multiKiro = view.kiroRunning ? kiroUsage : nil
+        usagePanel.footnote = "Updated \(clock.string(from: agy.at))"
+        usagePanel.needsDisplay = true
+    }
+
+    func showMultiAppDetails() {
+        renderMultiAppPanel(updating: true)
+        let group = DispatchGroup()
+        var anyOK = false
+        group.enter()
+        refreshAntigravityQuietly(force: true) { ok in if ok { anyOK = true }; group.leave() }
+        if view.claudeRunning {
+            group.enter()
+            refreshUsageQuietly { ok in if ok { anyOK = true }; group.leave() }
+        }
+        if view.cursorRunning {
+            group.enter()
+            refreshCursorQuietly(force: true) { ok in if ok { anyOK = true }; group.leave() }
+        }
+        if view.kiroRunning {
+            group.enter()
+            refreshKiroQuietly { ok in if ok { anyOK = true }; group.leave() }
+        }
+        group.notify(queue: .main) { [weak self] in
+            self?.renderMultiAppPanel(updating: false, fresh: anyOK)
+        }
+    }
+
+    func renderMultiAppPanel(updating: Bool, fresh: Bool = false) {
+        guard let agy = antigravityUsage ?? AntigravityUsage.read() else {
+            showUsageDetails()
+            return
+        }
+        let clock = DateFormatter()
+        clock.dateFormat = Calendar.current.isDateInToday(agy.at) ? "h:mm a" : "d MMM, h:mm a"
+        usagePanel.multiAppMode = true
+        usagePanel.kiroMode = false
+        usagePanel.antigravityMode = false
+        usagePanel.antigravity = agy
+        usagePanel.multiClaude = view.claudeRunning ? (usage ?? Usage.read()) : nil
+        usagePanel.multiCursor = view.cursorRunning ? (cursorUsage ?? CursorUsage.read()) : nil
+        usagePanel.multiKiro = view.kiroRunning ? kiroUsage : nil
+        usagePanel.power = power
+        usagePanel.openedAt = Date()
+        usagePanel.checking = updating
+        usagePanel.footnote = updating ? "Checking now…" : "\(fresh ? "Checked" : "Last read") \(clock.string(from: agy.at))"
+        if briefPanel.isVisible { briefPanel.orderOut(nil) }
+        let worst = max(agy.usedPercent,
+                        usagePanel.multiClaude.map { max($0.fiveHour, $0.week) } ?? 0,
+                        usagePanel.multiCursor?.percent ?? 0,
+                        usagePanel.multiKiro?.usedPercent ?? 0)
+        showUsagePanel(accent: Usage.color(worst))
+        hideBubble?.invalidate()
+        guard !updating else { return }
+        hideBubble = Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in
+            self?.bubble.orderOut(nil)
+            self?.placeCards()
+        }
+    }
+
+    func renderAntigravityPanel(updating: Bool, fresh: Bool = false) {
+        guard let agy = antigravityUsage ?? AntigravityUsage.read() else {
+            say("No Antigravity usage reading yet. Make sure `agy` is signed in.", color: Status.idle.color)
+            return
+        }
+        let clock = DateFormatter()
+        clock.dateFormat = Calendar.current.isDateInToday(agy.at) ? "h:mm a" : "d MMM, h:mm a"
+        usagePanel.multiAppMode = false
+        usagePanel.kiroMode = false
+        usagePanel.antigravityMode = true
+        usagePanel.antigravity = agy
+        usagePanel.power = power
+        usagePanel.openedAt = Date()
+        usagePanel.checking = updating
+        usagePanel.footnote = updating ? "Checking now…" : "\(fresh ? "Checked" : "Last read") \(clock.string(from: agy.at))"
+        if briefPanel.isVisible { briefPanel.orderOut(nil) }
+        showUsagePanel(accent: Usage.color(agy.usedPercent))
+        hideBubble?.invalidate()
+        guard !updating else { return }
+        hideBubble = Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in
+            self?.bubble.orderOut(nil)
+            self?.placeCards()
         }
     }
 
@@ -7627,7 +8361,9 @@ func playAtTwoThirds(_ sound: NSSound?) {
         }
         let clock = DateFormatter()
         clock.dateFormat = Calendar.current.isDateInToday(kiro.at) ? "h:mm a" : "d MMM, h:mm a"
+        usagePanel.multiAppMode = false
         usagePanel.kiroMode = true
+        usagePanel.antigravityMode = false
         usagePanel.kiro = kiro
         usagePanel.kiroCursor = view.showsBoth ? cursorUsage : nil
         usagePanel.power = power
@@ -7736,7 +8472,9 @@ func playAtTwoThirds(_ sound: NSSound?) {
 
     /// The glass panel: Claude's limits and Cursor's included usage, and how fresh the reading is
     func renderUsagePanel(fresh: Bool, updating: Bool = false) {
+        usagePanel.multiAppMode = false
         usagePanel.kiroMode = false
+        usagePanel.antigravityMode = false
         let cursor = host == .cursor ? (cursorUsage ?? CursorUsage.read()) : nil
         let shown = host == .claude ? usage : nil
         guard shown != nil || cursor != nil || (host == .cursor && !cursorProblem.isEmpty) || power != nil else {
@@ -8505,7 +9243,7 @@ final class NotePanel: NSPanel {
         }
         refreshAutomationSources()
         presentUnderHer(briefContent(kind: kind, chats: chats, log: dayLog, now: now, offer: resetOffer, kiro: kiroBriefData(now: now),
-                                     automations: visibleAutomations(now: now), hiddenCount: hiddenAutomations.count), live: kind)
+                                     antigravity: antigravityBriefData(now: now), automations: visibleAutomations(now: now), hiddenCount: hiddenAutomations.count), live: kind)
         mochiLog("brief: \(kind) shown")
     }
 
@@ -8565,6 +9303,13 @@ final class NotePanel: NSPanel {
             automationConfirmKey = nil
         case .closeHidden:
             agentsBox.showingHidden = false
+        case .closeBox:
+            automationConfirmKey = nil
+            agentsBox.showingHidden = false
+            bubble.orderOut(nil)
+            placeCards()
+            mochiLog("agents: closed")
+            return
         case .confirmDelete:
             automationConfirmKey = key
         case .cancelDelete:
@@ -8696,11 +9441,31 @@ final class NotePanel: NSPanel {
         }
         return cached
     }
+    func antigravityBriefData(now: Date = Date()) -> AntigravityBrief {
+        guard let cached = antigravityBriefCache else {
+            let fresh = readAntigravityBrief(now: now)
+            antigravityBriefCache = fresh
+            antigravityBriefAt = now
+            return fresh
+        }
+        if now.timeIntervalSince(antigravityBriefAt) >= 30, !antigravityBriefBusy {
+            antigravityBriefBusy = true
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let fresh = readAntigravityBrief(now: now)
+                DispatchQueue.main.async {
+                    self?.antigravityBriefCache = fresh
+                    self?.antigravityBriefAt = Date()
+                    self?.antigravityBriefBusy = false
+                }
+            }
+        }
+        return cached
+    }
     func refreshBrief() {
         guard let kind = briefLiveKind, briefPanel.isVisible, let brief = currentBrief else { return }
         refreshAutomationSources()
         brief.content = briefContent(kind: kind, chats: chats, log: dayLog, now: Date(), offer: resetOffer, kiro: kiroBriefData(),
-                                     automations: visibleAutomations(), hiddenCount: hiddenAutomations.count)
+                                     antigravity: antigravityBriefData(), automations: visibleAutomations(), hiddenCount: hiddenAutomations.count)
         let height = brief.fittingHeight()
         if height != briefPanel.frame.height {
             brief.frame = NSRect(x: 0, y: 0, width: BriefView.width, height: height)
@@ -9016,6 +9781,10 @@ if CommandLine.arguments.contains("--usage") {
         if let back = usage.backText { print("⏳ " + back) }
     } else {
         print("No usage saved by the Claude app yet")
+    }
+    if let agy = fetchAntigravityUsage() ?? AntigravityUsage.read() {
+        let reset = agy.allBuckets.compactMap(\.resetTime).min().flatMap { Usage.until($0) }.map { " (resets in \($0))" } ?? ""
+        print("Antigravity  \(agy.usedPercent)% used\(reset)")
     }
     exit(0)
 }

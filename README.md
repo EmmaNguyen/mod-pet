@@ -131,6 +131,10 @@ While [Kiro](https://kiro.dev) is open, the label shows a ghost and the percent 
 
 The credits update as you work, with no sign-in. Kiro writes an official reading to its own log every so often, and each chat turn records the credits it used when it ends. Mochi takes the last reading and subtracts the turns since, checking every 3 seconds while Kiro is open. Each new reading starts the count again. The count changes when a turn ends, not during it.
 
+### Antigravity quota
+
+While [Antigravity](https://antigravity.google) is open, the label shows Antigravity's arch mark and its highest model-group usage percent. When Antigravity is open alongside Claude, Cursor, or Kiro, the label shows every open app together (1 row for two apps, wrapping to 2 rows for three or four), and clicking it opens a unified usage box with a flat Antigravity card (`Gemini` and `Claude & GPT` 5-hour and weekly meters) plus cards for the other open apps. Readings come from `agy usage --json` and are cached in `~/.claude/mochi/antigravity-usage.json`.
+
 ### Quick note and talk
 
 Three round buttons appear under her when you move the pointer near her.
@@ -169,7 +173,7 @@ Now and then she thinks out loud in a bubble above her: how long is left in her 
 
 ### Morning brief and 6 PM wrap-up
 
-Once a day she opens a brief under her. The morning brief shows at 8:00 AM, and the wrap-up at 6:00 PM. Each shows big numbers for what is waiting, running, and finished yesterday, what needs you, the latest seven sessions, a week chart and your usage. Kiro chats join the latest sessions with a ghost marker, and the wrap-up's week chart shows Kiro time as a teal band. Claude, Cursor and Kiro each keep at least one row when they have chats. Kiro time is counted from the first to the last message of each chat on a day. A brief shows once a day when it first comes due, so a missed 8:00 still shows it. It stays until you close it with its cross, and a pin keeps it above other windows. Waiting chats in the brief underline when you hover over them, and a click opens the real chat in Claude.
+Once a day she opens a brief under her. The morning brief shows at 8:00 AM, and the wrap-up at 6:00 PM. Each shows big numbers for what is waiting, running, and finished yesterday, what needs you, the latest sessions, a week chart and your usage. Kiro chats join with a ghost marker and Antigravity chats join with Antigravity's arch badge, and the wrap-up's week chart includes Antigravity, Claude, Cursor, and Kiro time in unified stacked bars. Claude, Cursor, Kiro, and Antigravity time are all counted in Yesterday and Today's wrap-up. A brief shows once a day when it first comes due, so a missed 8:00 still shows it. It stays until you close it with its cross, and a pin keeps it above other windows. Waiting chats in the brief underline when you hover over them, and a click opens the real chat in Claude.
 
 The morning brief also lists **Today's schedule** from Claude and Kiro Crew, and what was **missed in the last day**. Point at one of these rows for the same actions as in Agents and schedules: open, hide, and for Kiro Crew jobs pause, resume or delete.
 
@@ -324,7 +328,8 @@ The desktop tests run against the real code: `test.sh` appends the test file to 
 
 ## Privacy
 
-- Mochi writes files only in `~/.claude/mochi/`. It reads that folder, the Claude app's own folders, and the Cursor and Kiro files below.
+- Mochi writes files only in `~/.claude/mochi/`. It reads that folder, the Claude app's own folders, and the Cursor, Kiro, and Antigravity files below.
+- For Antigravity, Mochi runs `agy usage --json` for quota limits (caching the result in `~/.claude/mochi/antigravity-usage.json`) and reads only conversation titles, timestamps, and idle state from `~/.gemini/antigravity/conversation_summaries.db` in read-only mode.
 - For Cursor, Mochi reads the start and end of each agent transcript in `~/.cursor/projects/` for its title and state, your plan name, and the names and times of your cloud agents from Cursor's settings. It does not read Cursor's sign-in token.
 - For Claude's scheduled tasks, Mochi reads each task's name, schedule, on/off switch and run times from the Claude app's files. It never reads the task's prompt.
 - For Kiro, Mochi only reads. It reads the usage readings in Kiro's log (`~/Library/Application Support/Kiro/logs/`). From each chat in `~/.kiro/sessions/`, it reads the title, the state, the message times, and the credits each turn used. It never reads chat text or Kiro's sign-in token. From Kiro Crew's scheduled jobs (`~/.kiro/crew/crons.json`) it reads each job's name, schedule, state and run times, not its message. Mochi pauses, resumes or deletes a Kiro Crew job only when you click, by running Kiro Crew's own `kirocrew cron` command.
@@ -361,6 +366,7 @@ Claude didn't have a pet, so I made one for myself. I wanted a companion that li
 15. **Cursor.** Cursor chats in the list and briefs, Cursor's usage on the label, and Claude and Cursor hiding when the other is in front.
 16. **Kiro.** Kiro credits on the label and in the usage box, updated live as you work, and Kiro chats and time in the morning brief and wrap-up.
 17. **Agents and schedules.** Agents, scheduled tasks and cloud agents from Claude, Cursor and Kiro in one box and in the morning brief, each linked back to its app, with missed runs flagged, and Hide, Pause and Delete on the row.
+18. **Antigravity.** Antigravity quota on the pill and in a compact 2-column usage box (including unified multi-app view when open with Claude, Cursor, or Kiro), plus Antigravity sessions and time in the morning brief and 6 PM wrap-up.
 
 </details>
 
