@@ -6452,7 +6452,7 @@ func readAntigravityBrief(now: Date = Date()) -> AntigravityBrief {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
     process.arguments = [
-        "-readonly", "-json", db.path,
+        "-cmd", ".timeout 1000", "-json", db.path,
         "SELECT conversation_id, title, preview, last_user_input_time, last_modified_time, not_fully_idle, step_count FROM conversation_summaries WHERE parent_conversation_id = '' ORDER BY last_modified_time DESC LIMIT 40;"
     ]
     let pipe = Pipe()
