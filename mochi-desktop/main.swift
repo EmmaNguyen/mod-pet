@@ -3044,36 +3044,63 @@ final class BriefView: NSView {
         return y + 10
     }
 
-    /// The wrap-up's week in a short chart: each day's working time, Claude, Cursor and Kiro stacked, today darker
+    /// The wrap-up's week in a short chart: each day's working time, Antigravity, Claude, Cursor and Kiro stacked
     private func drawCompactWeek(y start: CGFloat, draw: Bool) -> CGFloat {
         let pad: CGFloat = 18
         let inner = Self.width - pad * 2
         var y = start
-        drawLine("This week", .systemFont(ofSize: 11, weight: .semibold), duetPlum, x: pad, y: y, width: inner / 2, draw: draw)
-        let total = content.week.reduce(0) { $0 + $1.seconds }
-        drawLine(clockText(total), .systemFont(ofSize: 11, weight: .semibold), .secondaryLabelColor, x: pad, y: y, width: inner, align: .right, draw: draw)
+        drawLine("This week", .systemFont(ofSize: 11, weight: .semibold), duetPlum, x: pad, y: y, width: inner * 0.35, draw: draw)
+        let agyBlue = NSColor(hex: 0x4DA3FF)
+        let claudeOrange = NSColor(hex: 0xE07A5F)
+        let cursorGreen = NSColor(hex: 0x30C24B)
+        let hasAgy = content.week.contains { $0.antigravitySeconds > 0 }
+        let hasKiro = content.week.contains { $0.kiroSeconds > 0 }
+        var legendItems: [(String, NSColor)] = []
+        if hasAgy { legendItems.append(("Antigravity", agyBlue)) }
+        legendItems.append(("Claude", claudeOrange))
+        legendItems.append(("Cursor", cursorGreen))
+        if hasKiro { legendItems.append(("Kiro", kiroTeal)) }
+        let lFont = NSFont.systemFont(ofSize: 10)
+        var right = pad + inner
+        for (i, (name, color)) in legendItems.reversed().enumerated() {
+            if i > 0 {
+                drawLine("·", lFont, .tertiaryLabelColor, x: right - 8, y: y + 1, width: 8, align: .center, draw: draw)
+                right -= 8
+            }
+            let w = ceil((name as NSString).size(withAttributes: [.font: lFont]).width) + 1
+            drawLine(name, lFont, color, x: right - w, y: y + 1, width: w, align: .right, draw: draw)
+            right -= w
+        }
         y += 18
-        let barArea: CGFloat = 34
+        let barArea: CGFloat = 40
         let slot = inner / CGFloat(content.week.count)
         let peak = max(1, content.week.map(\.seconds).max() ?? 1)
         let baseY = y + barArea
         for (i, bar) in content.week.enumerated() {
             let x = pad + CGFloat(i) * slot
-            let height = bar.seconds > 0 ? max(3, CGFloat(bar.seconds) / CGFloat(peak) * barArea) : 0
-            if draw, height > 0 {
-                let barX = x + slot * 0.25, barW = slot * 0.5
-                var top = baseY
-                for (seconds, color) in [(bar.claudeSeconds, NSColor(hex: 0xD97757)), (bar.cursorSeconds, NSColor(hex: 0x1E1E1E)), (bar.kiroSeconds, NSColor(hex: 0x7C4DFF))] where seconds > 0 {
-                    let h = height * CGFloat(seconds) / CGFloat(max(1, bar.seconds))
-                    top -= h
-                    color.withAlphaComponent(bar.isToday ? 1 : 0.55).setFill()
-                    NSRect(x: barX, y: top, width: barW, height: h).fill()
+            let height = bar.seconds > 0 ? max(4, CGFloat(bar.seconds) / CGFloat(peak) * barArea) : 0
+            let barX = x + slot * 0.2, barW = slot * 0.6
+            if draw {
+                if height > 0 {
+                    NSGraphicsContext.saveGraphicsState()
+                    NSBezierPath(roundedRect: NSRect(x: barX, y: baseY - height, width: barW, height: height), xRadius: 5, yRadius: 5).addClip()
+                    var top = baseY
+                    for (seconds, color) in [(bar.antigravitySeconds, agyBlue), (bar.claudeSeconds, claudeOrange), (bar.cursorSeconds, cursorGreen), (bar.kiroSeconds, kiroTeal)] where seconds > 0 {
+                        let h = height * CGFloat(seconds) / CGFloat(max(1, bar.seconds))
+                        top -= h
+                        color.withAlphaComponent(bar.isToday ? 1 : 0.72).setFill()
+                        NSRect(x: barX, y: top, width: barW, height: h).fill()
+                    }
+                    NSGraphicsContext.restoreGraphicsState()
+                } else {
+                    NSColor.labelColor.withAlphaComponent(0.1).setFill()
+                    NSBezierPath(roundedRect: NSRect(x: barX, y: baseY - 3, width: barW, height: 3), xRadius: 1.5, yRadius: 1.5).fill()
                 }
             }
-            drawLine(String(bar.label.prefix(1)), .systemFont(ofSize: 10, weight: bar.isToday ? .semibold : .regular),
-                     bar.isToday ? .labelColor : .tertiaryLabelColor, x: x, y: baseY + 2, width: slot, align: .center, draw: draw)
+            drawLine(String(bar.label.prefix(3)), .systemFont(ofSize: 10, weight: bar.isToday ? .semibold : .regular),
+                     bar.isToday ? .labelColor : .tertiaryLabelColor, x: x, y: baseY + 3, width: slot, align: .center, draw: draw)
         }
-        return baseY + 16
+        return baseY + 18
     }
 
     /// One row of the compact Today list: hover shows its actions, a hidden row offers Undo, and Delete asks in the row
