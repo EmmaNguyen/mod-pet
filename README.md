@@ -329,7 +329,7 @@ The desktop tests run against the real code: `test.sh` appends the test file to 
 ## Privacy
 
 - Mochi writes files only in `~/.claude/mochi/`. It reads that folder, the Claude app's own folders, and the Cursor, Kiro, and Antigravity files below.
-- For Antigravity, Mochi runs `agy usage --json` for quota limits (caching the result in `~/.claude/mochi/antigravity-usage.json`) and reads only conversation titles, timestamps, and idle state from `~/.gemini/antigravity/conversation_summaries.db` in read-only mode.
+- For Antigravity, Mochi runs `agy usage --json` for quota limits (caching the result in `~/.claude/mochi/antigravity-usage.json`) and queries only conversation titles, timestamps, and idle state from `~/.gemini/antigravity/conversation_summaries.db` via `sqlite3`.
 - For Cursor, Mochi reads the start and end of each agent transcript in `~/.cursor/projects/` for its title and state, your plan name, and the names and times of your cloud agents from Cursor's settings. It does not read Cursor's sign-in token.
 - For Claude's scheduled tasks, Mochi reads each task's name, schedule, on/off switch and run times from the Claude app's files. It never reads the task's prompt.
 - For Kiro, Mochi only reads. It reads the usage readings in Kiro's log (`~/Library/Application Support/Kiro/logs/`). From each chat in `~/.kiro/sessions/`, it reads the title, the state, the message times, and the credits each turn used. It never reads chat text or Kiro's sign-in token. From Kiro Crew's scheduled jobs (`~/.kiro/crew/crons.json`) it reads each job's name, schedule, state and run times, not its message. Mochi pauses, resumes or deletes a Kiro Crew job only when you click, by running Kiro Crew's own `kirocrew cron` command.
