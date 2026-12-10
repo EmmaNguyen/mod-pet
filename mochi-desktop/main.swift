@@ -1735,28 +1735,32 @@ final class MochiView: NSView {
         var stress = 0
         var rows: [[Bit]] = []
         if showsMultiWithAntigravity, let antigravityUsage {
-            var apps: [(Bit, Int)] = [(.antigravity, antigravityUsage.usedPercent)]
-            if claudeRunning, let usage { apps.append((.spark, max(usage.fiveHour, usage.week))) }
-            if cursorRunning, let cursorUsage { apps.append((.cube, cursorUsage.percent)) }
-            if kiroRunning, let kiroUsage { apps.append((.ghost, kiroUsage.usedPercent)) }
-            for (_, val) in apps { stress = max(stress, val) }
+            var apps: [(Bit, String, Int)] = [(.antigravity, antigravityUsage.compactPillText, antigravityUsage.usedPercent)]
+            if claudeRunning, let usage { apps.append((.spark, "\(max(usage.fiveHour, usage.week))", max(usage.fiveHour, usage.week))) }
+            if cursorRunning, let cursorUsage { apps.append((.cube, "\(cursorUsage.percent)", cursorUsage.percent)) }
+            if kiroRunning, let kiroUsage { apps.append((.ghost, "\(kiroUsage.usedPercent)", kiroUsage.usedPercent)) }
+            for (_, _, val) in apps { stress = max(stress, val) }
             if let power { stress = max(stress, 100 - power.percent) }
             if apps.count <= 2 {
                 var one: [Bit] = []
-                for (icon, val) in apps { one.append(icon); one.append(.text("\(val)")) }
+                for (icon, label, _) in apps { one.append(icon); one.append(.text(label)) }
                 if let power { one.append(.battery(power.percent)); one.append(.text("\(power.percent)")) }
                 rows = [one]
             } else {
                 var r1: [Bit] = []
-                for (icon, val) in apps.prefix(3) { r1.append(icon); r1.append(.text("\(val)")) }
+                for (icon, label, _) in apps.prefix(3) { r1.append(icon); r1.append(.text(label)) }
                 var r2: [Bit] = []
-                for (icon, val) in apps.dropFirst(3) { r2.append(icon); r2.append(.text("\(val)")) }
+                for (icon, label, _) in apps.dropFirst(3) { r2.append(icon); r2.append(.text(label)) }
                 if let power { r2.append(.battery(power.percent)); r2.append(.text("\(power.percent)%")) }
                 rows = r2.isEmpty ? [r1] : [r1, r2]
             }
         } else if mark == .claude, !kiroOnPill, !antigravityOnPill, let usage {
             rows.append([.spark, .text("\(usage.fiveHour)%"), .dot, .text("\(usage.week)%")])
             stress = max(usage.fiveHour, usage.week)
+        } else if showsAntigravity, let antigravityUsage, antigravityUsage.groupUsedPercents.count >= 2 {
+            let g = antigravityUsage.groupUsedPercents
+            rows.append([.antigravity, .text("\(g[0])%"), .dot, .text("\(g[1])%")])
+            stress = max(stress, antigravityUsage.usedPercent)
         }
         var tail: [Bit] = []
         // Kiro shows percent used, like Cursor and Claude. With Kiro and Cursor both open they share the top row
@@ -1770,7 +1774,7 @@ final class MochiView: NSView {
             tail.append(.ghost)
             tail.append(.text("\(kiroUsage.usedPercent)%"))
             stress = max(stress, kiroUsage.usedPercent)
-        } else if showsAntigravity, let antigravityUsage {
+        } else if showsAntigravity, let antigravityUsage, antigravityUsage.groupUsedPercents.count < 2 {
             tail.append(.antigravity)
             tail.append(.text("\(antigravityUsage.usedPercent)%"))
             stress = max(stress, antigravityUsage.usedPercent)
@@ -5536,6 +5540,8 @@ struct AntigravityGroup: Equatable, Codable {
     var name: String
     var description: String
     var buckets: [AntigravityBucket]
+
+    var usedPercent: Int { buckets.map(\.usedPercent).max() ?? 0 }
 }
 
 /// Account quota usage from `agy usage --json`, persisted in ~/.claude/mochi/antigravity-usage.json
@@ -5545,8 +5551,16 @@ struct AntigravityUsage: Equatable, Codable {
 
     var allBuckets: [AntigravityBucket] { groups.flatMap(\.buckets) }
 
-    /// Highest used percent across all reported model buckets
-    var usedPercent: Int { allBuckets.map(\.usedPercent).max() ?? 0 }
+    /// Peak used percent for each model group (e.g. [Gemini, Claude & GPT])
+    var groupUsedPercents: [Int] { groups.map(\.usedPercent) }
+
+    /// Stress / color level: lowest-used group peak, so Mochi stays green while at least one pool is available
+    var usedPercent: Int { groupUsedPercents.min() ?? 0 }
+
+    /// Compact label for multi-app pill (e.g. "37/100")
+    var compactPillText: String {
+        groupUsedPercents.isEmpty ? "0" : groupUsedPercents.map(String.init).joined(separator: "/")
+    }
 
     static var cacheFile: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/mochi/antigravity-usage.json")
