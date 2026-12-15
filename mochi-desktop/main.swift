@@ -1343,6 +1343,13 @@ final class MochiView: NSView {
         guard antigravityUsage != nil, antigravityRunning || antigravityFront else { return false }
         return (claudeRunning && usage != nil) || (cursorRunning && cursorUsage != nil) || (kiroRunning && kiroUsage != nil)
     }
+    /// Kiro and Claude are both open (Cursor too, if it is): the pill lists every open app, so Claude no longer hides Kiro.
+    /// A closed app drops off it. With Antigravity open, the Antigravity layout above does the same job
+    var showsOpenApps: Bool {
+        !showsMultiWithAntigravity && !antigravityFront && claudeRunning && usage != nil && kiroRunning && kiroUsage != nil
+    }
+    /// The pill lists several apps, with or without Antigravity
+    var showsMultiApps: Bool { showsMultiWithAntigravity || showsOpenApps }
     var currentDailyPace: DailyPace {
         if (antigravityOnPill || showsMultiWithAntigravity), let antigravityUsage {
             return antigravityUsage.dailyPace()
@@ -1403,8 +1410,8 @@ final class MochiView: NSView {
         let mark = pillHost(front: shownHost, hasClaude: usage != nil, hasCursor: cursorUsage != nil,
                              cursorFresh: cursorUsageIsFresh(cursorUsage))
         let frontUsage: Int = {
-            if showsMultiWithAntigravity {
-                return max(antigravityUsage?.usedPercent ?? 0,
+            if showsMultiApps {
+                return max(showsMultiWithAntigravity ? (antigravityUsage?.usedPercent ?? 0) : 0,
                            claudeRunning ? (usage.map { max($0.fiveHour, $0.week) } ?? 0) : 0,
                            cursorRunning ? (cursorUsage?.percent ?? 0) : 0,
                            kiroRunning ? (kiroUsage?.usedPercent ?? 0) : 0)
@@ -1476,7 +1483,7 @@ final class MochiView: NSView {
         if unread > 0 { drawUnread(at: NSPoint(x: originX + 4, y: taskMinutesLeft == nil ? originY + 6 : originY + 24)) }
         if usage != nil || cursorUsage != nil || power != nil || kiroOnPill || antigravityOnPill {
             drawUsagePill()
-            if mark == .claude, !kiroOnPill, !antigravityOnPill, let minutesLeft = lowTimeMinutes(resets: usage?.fiveHourResets, now: Date()) {
+            if mark == .claude, !kiroOnPill, !antigravityOnPill, !showsOpenApps, let minutesLeft = lowTimeMinutes(resets: usage?.fiveHourResets, now: Date()) {
                 drawCountdown(minutesLeft, at: NSPoint(x: usagePill.maxX - 1, y: usagePill.midY))
             }
         }
@@ -1775,8 +1782,9 @@ final class MochiView: NSView {
                              cursorFresh: cursorUsageIsFresh(cursorUsage))
         var stress = 0
         var rows: [[Bit]] = []
-        if showsMultiWithAntigravity, let antigravityUsage {
-            var apps: [(Bit, String, Int)] = [(.antigravity, antigravityUsage.compactPillText, antigravityUsage.usedPercent)]
+        if showsMultiApps {
+            var apps: [(Bit, String, Int)] = []
+            if showsMultiWithAntigravity, let antigravityUsage { apps.append((.antigravity, antigravityUsage.compactPillText, antigravityUsage.usedPercent)) }
             if claudeRunning, let usage { apps.append((.spark, "\(max(usage.fiveHour, usage.week))", max(usage.fiveHour, usage.week))) }
             if cursorRunning, let cursorUsage { apps.append((.cube, "\(cursorUsage.percent)", cursorUsage.percent)) }
             if kiroRunning, let kiroUsage { apps.append((.ghost, "\(kiroUsage.usedPercent)", kiroUsage.usedPercent)) }
@@ -1792,7 +1800,7 @@ final class MochiView: NSView {
                 for (icon, label, _) in apps.prefix(3) { r1.append(icon); r1.append(.text(label)) }
                 var r2: [Bit] = []
                 for (icon, label, _) in apps.dropFirst(3) { r2.append(icon); r2.append(.text(label)) }
-                if let power { r2.append(.battery(power.percent)); r2.append(.text("\(power.percent)%")) }
+                if let power { r2.append(.battery(power.percent)); r2.append(.text("\(power.percent)")) }
                 rows = r2.isEmpty ? [r1] : [r1, r2]
             }
         } else if mark == .claude, !kiroOnPill, !antigravityOnPill, let usage {
@@ -1806,7 +1814,7 @@ final class MochiView: NSView {
         var tail: [Bit] = []
         // Kiro shows percent used, like Cursor and Claude. With Kiro and Cursor both open they share the top row
         // and the battery goes below, since all three do not fit in her width
-        if showsMultiWithAntigravity {
+        if showsMultiApps {
             // already built rows above
         } else if showsBoth, let kiroUsage, let cursorUsage {
             rows.append([.ghost, .text("\(kiroUsage.usedPercent)%"), .dot, .cube, .text("\(cursorUsage.percent)%")])
@@ -1824,7 +1832,7 @@ final class MochiView: NSView {
             tail.append(.text("\(cursorUsage.percent)%"))
             stress = max(stress, cursorUsage.percent)
         }
-        if !showsMultiWithAntigravity, let power {
+        if !showsMultiApps, let power {
             tail.append(.battery(power.percent))
             tail.append(.text("\(power.percent)%"))
             stress = max(stress, 100 - power.percent)
@@ -1851,9 +1859,31 @@ final class MochiView: NSView {
         }
         // Kiro and Cursor together: one row with the battery, the % signs left out and the spacing tighter, as long as it
         // fits her width. Each number sits after its app's mark, so no dot is needed between them
-        if showsMultiWithAntigravity {
+        if showsMultiApps {
             gap = 3
             pillPad = 12
+            // Several apps and the battery can be wider than her window: keep each mark with its number and
+            // move whatever does not fit onto the next row, so nothing is cut off at the edges
+            var groups: [[Bit]] = []
+            for bit in rows.flatMap({ $0 }) {
+                switch bit {
+                case .text, .paceUp, .paceDown:
+                    if groups.isEmpty { groups.append([bit]) } else { groups[groups.count - 1].append(bit) }
+                default: groups.append([bit])
+                }
+            }
+            let room = bounds.width - 6 - pillPad
+            var packed: [[Bit]] = []
+            for group in groups {
+                if let last = packed.last, !last.isEmpty, rowWidth(last + group) > room {
+                    packed.append(group)
+                } else if packed.isEmpty {
+                    packed.append(group)
+                } else {
+                    packed[packed.count - 1].append(contentsOf: group)
+                }
+            }
+            rows = packed
         } else if showsBoth, let kiroUsage, let cursorUsage, let power {
             let one: [Bit] = [.ghost, .text("\(kiroUsage.usedPercent)"), .cube, .text("\(cursorUsage.percent)"),
                               .battery(power.percent), .text("\(power.percent)")]

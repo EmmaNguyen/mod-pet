@@ -127,13 +127,13 @@ Mochi follows [Cursor](https://cursor.com) as well as Claude. Cursor's agent cha
 
 ### Kiro credits
 
-While [Kiro](https://kiro.dev) is open, the label shows a ghost and the percent of your Kiro credits used. With Kiro and Cursor both open, the label shows both on one row and the battery on a second row. When Kiro is closed, the label works as before. Clicking it opens the usage box with the credits left, a bar against the starting amount, and the days until the credits expire. It uses the same words as Claude's box (on track, getting high, almost out, out of usage). Her eyes get a lid past 70% used, as they do for Claude.
+While [Kiro](https://kiro.dev) is open, the label shows a ghost and the percent of your Kiro credits used. With Kiro and Cursor both open, the label shows both on one row and the battery on a second row. With Kiro and Claude both open, the label shows every open app (Claude, Cursor if it is open, and Kiro) instead of Claude alone. When an app closes, it drops off the label; when Kiro is closed, the label works as before. Clicking it opens the usage box with the credits left, a bar against the starting amount, and the days until the credits expire. It uses the same words as Claude's box (on track, getting high, almost out, out of usage). Her eyes get a lid past 70% used, as they do for Claude.
 
 The credits update as you work, with no sign-in. Kiro writes an official reading to its own log every so often, and each chat turn records the credits it used when it ends. Mochi takes the last reading and subtracts the turns since, checking every 3 seconds while Kiro is open. Each new reading starts the count again. The count changes when a turn ends, not during it.
 
 ### Antigravity quota
 
-While [Antigravity](https://antigravity.google) is open, the label shows Antigravity's arch mark and its highest model-group usage percent. When Antigravity is open alongside Claude, Cursor, or Kiro, the label shows every open app together (1 row for two apps, wrapping to 2 rows for three or four), and clicking it opens a unified usage box with a flat Antigravity card (`Gemini` and `Claude & GPT` 5-hour and weekly meters) plus cards for the other open apps. Readings come from `agy usage --json` and are cached in `~/.claude/mochi/antigravity-usage.json`.
+While [Antigravity](https://antigravity.google) is open, the label shows Antigravity's arch mark and its highest model-group usage percent. When Antigravity is open alongside Claude, Cursor, or Kiro, the label shows every open app together. Each app's mark stays with its number, and whatever does not fit across Mochi's width moves to a second row, so the label is never cut off, and clicking it opens a unified usage box with a flat Antigravity card (`Gemini` and `Claude & GPT` 5-hour and weekly meters) plus cards for the other open apps. Readings come from `agy usage --json` and are cached in `~/.claude/mochi/antigravity-usage.json`.
 
 ### Quick note and talk
 
