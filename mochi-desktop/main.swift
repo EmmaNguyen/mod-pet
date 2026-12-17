@@ -1380,8 +1380,10 @@ final class MochiView: NSView {
     var onTalk: (() -> Void)?
     var tick = 0
     var onClick: (() -> Void)?
+    var onMove: (() -> Void)?
     var onMenu: ((NSEvent) -> Void)?
     private var grab: NSPoint?
+    var isDragging: Bool { grab != nil }
     private var dragged = false
     /// Her status badge: clicking it while a chat needs you opens that chat
     private var badgeRect = NSRect.zero
@@ -2048,7 +2050,7 @@ final class MochiView: NSView {
         let mouse = NSEvent.mouseLocation
         window.setFrameOrigin(NSPoint(x: mouse.x - grab.x, y: mouse.y - grab.y))
         dragged = true
-        NotificationCenter.default.post(name: .mochiMoved, object: nil)
+        onMove?()
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -7922,6 +7924,12 @@ func playAtTwoThirds(_ sound: NSSound?) {
         view.onTalk = { [weak self] in self?.toggleTalk() }
         view.onScroll = { [weak self] in self?.toggleWeek() }
         view.onMenu = { [weak self] event in self?.showMenu(event) }
+        view.onMove = { [weak self] in
+            guard let self else { return }
+            if self.bubble.isVisible { self.placeBubble() }
+            if !self.cards.isEmpty || self.briefPanel.isVisible { self.placeCards() }
+            if self.note.isVisible { self.placeNote() }
+        }
         Shortcuts.add(1, key: kVK_F5, modifiers: 0) { [weak self] in self?.toggleNote() }
         Shortcuts.add(2, key: kVK_F6, modifiers: 0) { [weak self] in self?.toggleTalk() }
         Shortcuts.add(3, key: kVK_ANSI_J) { [weak self] in self?.jumpToWaiting() }
@@ -8018,6 +8026,7 @@ func playAtTwoThirds(_ sound: NSSound?) {
     }
 
     func look() {
+        if view.isDragging { return }
         currentLook = MochiLook.read()
         chats = readChats()
         if let testChat { chats.append(testChat) }
@@ -9614,13 +9623,7 @@ final class NotePanel: NSPanel {
         return cached
     }
     func antigravityBriefData(now: Date = Date()) -> AntigravityBrief {
-        guard let cached = antigravityBriefCache else {
-            let fresh = readAntigravityBrief(now: now)
-            antigravityBriefCache = fresh
-            antigravityBriefAt = now
-            return fresh
-        }
-        if now.timeIntervalSince(antigravityBriefAt) >= 30, !antigravityBriefBusy {
+        if antigravityBriefCache == nil || now.timeIntervalSince(antigravityBriefAt) >= 30, !antigravityBriefBusy {
             antigravityBriefBusy = true
             DispatchQueue.global(qos: .utility).async { [weak self] in
                 let fresh = readAntigravityBrief(now: now)
@@ -9631,7 +9634,7 @@ final class NotePanel: NSPanel {
                 }
             }
         }
-        return cached
+        return antigravityBriefCache ?? .empty
     }
     func refreshBrief() {
         guard let kind = briefLiveKind, briefPanel.isVisible, let brief = currentBrief else { return }
@@ -9695,7 +9698,6 @@ final class NotePanel: NSPanel {
     /// Keeps the brief card centred under her, so it moves with her
     func placeBrief() {
         placeCards()
-        mochiLog("brief: placed at \(briefPanel.frame.origin) under mochi \(window.frame)")
     }
 
     /// Sends the note as a new Claude Code session; Claude opens with it written in
