@@ -4273,6 +4273,7 @@ struct DayRecord: Codable {
     var allowed = 0
     var declined = 0
     var peak = 0
+    var antigravityWorking = 0
     var chats: [String: ChatDay] = [:]
 
     init() {}
@@ -4284,6 +4285,7 @@ struct DayRecord: Codable {
         allowed = try saved.decodeIfPresent(Int.self, forKey: .allowed) ?? 0
         declined = try saved.decodeIfPresent(Int.self, forKey: .declined) ?? 0
         peak = try saved.decodeIfPresent(Int.self, forKey: .peak) ?? 0
+        antigravityWorking = try saved.decodeIfPresent(Int.self, forKey: .antigravityWorking) ?? 0
         chats = try saved.decodeIfPresent([String: ChatDay].self, forKey: .chats) ?? [:]
     }
 }
@@ -4563,7 +4565,7 @@ func briefContent(kind: String, chats: [Chat], log: DayLog, now: Date, offer: Re
             let claude = dayWorking(record, host: .claude)
             let cursor = cursorWorking(on: key, log: log, transcriptTotals: transcripts)
             let kiroTime = kiro?.secondsByDay[key] ?? 0
-            let agyTime = antigravity?.secondsByDay[key] ?? 0
+            let agyTime = max(record.antigravityWorking, antigravity?.secondsByDay[key] ?? 0)
             return BriefBar(label: names.string(from: date), seconds: claude + cursor + kiroTime + agyTime,
                             claudeSeconds: claude, cursorSeconds: cursor, isToday: key == todayKey, kiroSeconds: kiroTime, antigravitySeconds: agyTime)
         }
@@ -6606,7 +6608,7 @@ func readAntigravityBrief(now: Date = Date()) -> AntigravityBrief {
         let userAt = parseAntigravityTimestamp(row["last_user_input_time"] as? String)
         let steps = (row["step_count"] as? NSNumber)?.intValue ?? 0
         let span = userAt.map { Int(updatedAt.timeIntervalSince($0)) } ?? 0
-        let active = span > 15 ? min(3600, span) : min(1800, max(60, steps * 10))
+        let active = max(min(7200, span), min(5400, max(60, steps * 8)))
         secondsByDay[dayKey(updatedAt), default: 0] += active
     }
     return AntigravityBrief(sessions: sessions, secondsByDay: secondsByDay)
@@ -7113,8 +7115,10 @@ func dayWorking(_ record: DayRecord, host: CompanionHost) -> Int {
 
 /// All working time on a day: Claude, Cursor, Kiro and Antigravity. The morning brief's Yesterday and the wrap-up's today both use it
 func dayWorkingTotal(on day: String, log: DayLog, cursorTranscripts: [String: Int], kiroByDay: [String: Int]?, antigravityByDay: [String: Int]? = nil) -> Int {
-    dayWorking(log[day] ?? DayRecord(), host: .claude) + cursorWorking(on: day, log: log, transcriptTotals: cursorTranscripts)
-        + (kiroByDay?[day] ?? 0) + (antigravityByDay?[day] ?? 0)
+    let record = log[day] ?? DayRecord()
+    let agy = max(record.antigravityWorking, antigravityByDay?[day] ?? 0)
+    return dayWorking(record, host: .claude) + cursorWorking(on: day, log: log, transcriptTotals: cursorTranscripts)
+        + (kiroByDay?[day] ?? 0) + agy
 }
 /// Cursor working time for a day: live tally from Mochi, or transcript spans when Mochi was not open
 func cursorWorking(on day: String, log: DayLog, transcriptTotals: [String: Int]) -> Int {
@@ -8039,8 +8043,23 @@ func playAtTwoThirds(_ sound: NSSound?) {
         view.status = chats.filter { $0.isOpen && $0.isRecent }.max(by: { $0.status.urgency < $1.status.urgency })?.status ?? .idle
         // When each chat was first seen running, for its timer; forgotten once it stops
         let running = Set(chats.filter { $0.status == .running }.map(\.id))
-        for id in running where runningSince[id] == nil { runningSince[id] = Date() }
+        for chat in chats where chat.status == .running && runningSince[chat.id] == nil {
+            let latestMs = chat.log.compactMap(\.at).max() ?? chat.updatedAt
+            let candidate = Date(timeIntervalSince1970: latestMs / 1000)
+            let age = Date().timeIntervalSince(candidate)
+            runningSince[chat.id] = (age > 0 && age < 1800) ? candidate : Date()
+        }
         runningSince = runningSince.filter { running.contains($0.key) }
+        if view.antigravityRunning {
+            let agy = antigravityBriefData()
+            if agy.sessions.contains(where: { $0.status == .running }) {
+                let today = dayKey(Date())
+                var record = dayLog[today] ?? DayRecord()
+                record.antigravityWorking += 1
+                dayLog[today] = record
+                dayLogDirty = true
+            }
+        }
         // Mochi's circle: the first running chat that still has time left on its estimate
         view.taskMinutesLeft = chats.lazy.compactMap { chat -> Int? in
             guard chat.status == .running, let started = self.runningSince[chat.id] else { return nil }
