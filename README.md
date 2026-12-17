@@ -133,7 +133,7 @@ The credits update as you work, with no sign-in. Kiro writes an official reading
 
 ### Antigravity quota
 
-While [Antigravity](https://antigravity.google) is open, the label shows Antigravity's arch mark and its highest model-group usage percent. When Antigravity is open alongside Claude, Cursor, or Kiro, the label shows every open app together. Each app's mark stays with its number, and whatever does not fit across Mochi's width moves to a second row, so the label is never cut off, and clicking it opens a unified usage box with a flat Antigravity card (`Gemini` and `Claude & GPT` 5-hour and weekly meters) plus cards for the other open apps. Readings come from `agy usage --json` and are cached in `~/.claude/mochi/antigravity-usage.json`.
+While [Antigravity](https://antigravity.google) is open, the label shows Antigravity's arch mark and both model-group peaks (`Gemini · Claude & GPT`), with Mochi's pill color and tiredness based on the lowest-used pool so she stays green while at least one pool is available. She also tracks your daily weekly-cycle pace (`±12%` around elapsed time): showing `▲` on the pill with a sweat drop when you are over-using today, or `▼` with an ear sparkle when you have spare daily quota. When Antigravity is open alongside Claude, Cursor, or Kiro, the label shows every open app together, wrapping cleanly across two rows when needed, and clicking it opens a unified usage box with a flat Antigravity card (`Gemini` and `Claude & GPT` 5-hour and weekly meters) plus cards for the other open apps. Readings come from `agy usage --json` and are cached in `~/.claude/mochi/antigravity-usage.json`.
 
 ### Quick note and talk
 
@@ -366,7 +366,7 @@ Claude didn't have a pet, so I made one for myself. I wanted a companion that li
 15. **Cursor.** Cursor chats in the list and briefs, Cursor's usage on the label, and Claude and Cursor hiding when the other is in front.
 16. **Kiro.** Kiro credits on the label and in the usage box, updated live as you work, and Kiro chats and time in the morning brief and wrap-up.
 17. **Agents and schedules.** Agents, scheduled tasks and cloud agents from Claude, Cursor and Kiro in one box and in the morning brief, each linked back to its app, with missed runs flagged, and Hide, Pause and Delete on the row.
-18. **Antigravity.** Antigravity quota on the pill and in a compact 2-column usage box (including unified multi-app view when open with Claude, Cursor, or Kiro), plus Antigravity sessions and time in the morning brief and 6 PM wrap-up.
+18. **Antigravity.** Antigravity dual-pool quota on the pill, daily pacing cues (`▲`/sweat drop and `▼`/sparkle), compact 2-column and unified multi-app usage boxes, plus live Antigravity sessions and working time in the morning brief and 6 PM wrap-up.
 
 </details>
 
