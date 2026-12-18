@@ -874,8 +874,20 @@ func choiceCardShows(for decision: String) -> Bool { decision != "auto" }
 
 // MARK: - Mochi's window
 
-let scale: CGFloat = 3.5
+let baseWindowSize = NSSize(width: 130, height: 178)
+let scale: CGFloat = 5
 let petSize = CGFloat(16) * scale
+
+/// User-configured scale for Mochi, her usage pill, buttons, and badges (0.5 to 1.5)
+var mochiScale: CGFloat {
+    get {
+        let saved = UserDefaults.standard.double(forKey: "mochiScale")
+        return saved > 0 ? min(1.5, max(0.5, CGFloat(saved))) : 0.7
+    }
+    set {
+        UserDefaults.standard.set(Double(min(1.5, max(0.5, newValue))), forKey: "mochiScale")
+    }
+}
 
 /// The Agents box: each agent running now, with its task and how long it has run. It redraws as the runs change
 /// What a row's icons and links do
@@ -1388,12 +1400,17 @@ final class MochiView: NSView {
     /// Her status badge: clicking it while a chat needs you opens that chat
     private var badgeRect = NSRect.zero
     var onBadgeClick: (() -> Void)?
+    var uiScale: CGFloat = mochiScale
+    private let baseWidth: CGFloat = baseWindowSize.width
 
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.saveGState()
+        ctx.scaleBy(x: uiScale, y: uiScale)
+        defer { ctx.restoreGState() }
         let t = Double(tick) / 12 * (currentLook.speed ?? 1)
         let blinking = status != .ready && status != .blocked && tick % 48 >= 46
 
@@ -1422,10 +1439,10 @@ final class MochiView: NSView {
         }()
         usageTired = max(frontUsage, power.map { 100 - $0.percent } ?? 0) >= 70
 
-        let originX = (bounds.width - petSize) / 2
-        let originY = 30 - lift // the usage label above her, the two buttons below
+        let originX = (baseWidth - petSize) / 2
+        let originY = 46 - lift // the usage label above her, the two buttons below
         // The ring hides until the pointer comes near her
-        if ringShows(nearby: nearby || forceShow) { drawStatusRing(at: NSPoint(x: bounds.width / 2, y: 30 + petSize / 2)) }
+        if ringShows(nearby: nearby || forceShow) { drawStatusRing(at: NSPoint(x: baseWidth / 2, y: 46 + petSize / 2)) }
         ctx.saveGState()
         ctx.translateBy(x: originX + petSize / 2, y: originY + petSize / 2)
         ctx.rotate(by: tilt)
@@ -1442,28 +1459,28 @@ final class MochiView: NSView {
         let pace = currentDailyPace
         if pace == .over {
             // Sweat drop beside Mochi's right ear when over-using today
-            let sx = originX + petSize - 7, sy = originY + 5
+            let sx = originX + petSize - 10, sy = originY + 8
             let drop = NSBezierPath()
-            drop.move(to: NSPoint(x: sx + 3.5, y: sy))
-            drop.curve(to: NSPoint(x: sx + 6.7, y: sy + 6.3), controlPoint1: NSPoint(x: sx + 4.9, y: sy + 2.5), controlPoint2: NSPoint(x: sx + 6.7, y: sy + 4.5))
-            drop.curve(to: NSPoint(x: sx + 3.5, y: sy + 9.5), controlPoint1: NSPoint(x: sx + 6.7, y: sy + 8), controlPoint2: NSPoint(x: sx + 5.2, y: sy + 9.5))
-            drop.curve(to: NSPoint(x: sx + 0.4, y: sy + 6.3), controlPoint1: NSPoint(x: sx + 1.8, y: sy + 9.5), controlPoint2: NSPoint(x: sx + 0.4, y: sy + 8))
-            drop.curve(to: NSPoint(x: sx + 3.5, y: sy), controlPoint1: NSPoint(x: sx + 0.4, y: sy + 4.5), controlPoint2: NSPoint(x: sx + 2.1, y: sy + 2.5))
+            drop.move(to: NSPoint(x: sx + 5, y: sy))
+            drop.curve(to: NSPoint(x: sx + 9.5, y: sy + 9), controlPoint1: NSPoint(x: sx + 7, y: sy + 3.5), controlPoint2: NSPoint(x: sx + 9.5, y: sy + 6.5))
+            drop.curve(to: NSPoint(x: sx + 5, y: sy + 13.5), controlPoint1: NSPoint(x: sx + 9.5, y: sy + 11.5), controlPoint2: NSPoint(x: sx + 7.5, y: sy + 13.5))
+            drop.curve(to: NSPoint(x: sx + 0.5, y: sy + 9), controlPoint1: NSPoint(x: sx + 2.5, y: sy + 13.5), controlPoint2: NSPoint(x: sx + 0.5, y: sy + 11.5))
+            drop.curve(to: NSPoint(x: sx + 5, y: sy), controlPoint1: NSPoint(x: sx + 0.5, y: sy + 6.5), controlPoint2: NSPoint(x: sx + 3, y: sy + 3.5))
             drop.close()
             NSColor(hex: 0x5AC8FA).setFill()
             drop.fill()
         } else if pace == .under {
             // Gold 4-point sparkle above Mochi's right ear when spare daily quota is available
-            let cx = originX + petSize - 5, cy = originY + 4
+            let cx = originX + petSize - 8, cy = originY + 5
             let star = NSBezierPath()
-            star.move(to: NSPoint(x: cx, y: cy - 5.2))
-            star.line(to: NSPoint(x: cx + 1.4, y: cy - 1.4))
-            star.line(to: NSPoint(x: cx + 5.2, y: cy))
-            star.line(to: NSPoint(x: cx + 1.4, y: cy + 1.4))
-            star.line(to: NSPoint(x: cx, y: cy + 5.2))
-            star.line(to: NSPoint(x: cx - 1.4, y: cy + 1.4))
-            star.line(to: NSPoint(x: cx - 5.2, y: cy))
-            star.line(to: NSPoint(x: cx - 1.4, y: cy - 1.4))
+            star.move(to: NSPoint(x: cx, y: cy - 7.5))
+            star.line(to: NSPoint(x: cx + 2, y: cy - 2))
+            star.line(to: NSPoint(x: cx + 7.5, y: cy))
+            star.line(to: NSPoint(x: cx + 2, y: cy + 2))
+            star.line(to: NSPoint(x: cx, y: cy + 7.5))
+            star.line(to: NSPoint(x: cx - 2, y: cy + 2))
+            star.line(to: NSPoint(x: cx - 7.5, y: cy))
+            star.line(to: NSPoint(x: cx - 2, y: cy - 2))
             star.close()
             NSColor(hex: 0xFFD43B).setFill()
             star.fill()
@@ -1518,12 +1535,12 @@ final class MochiView: NSView {
 
     /// Two round buttons under her: a quick note to start a session, and talk to Mochi (red while listening)
     private func drawButtons() {
-        let y: CGFloat = 112
-        let center = bounds.width / 2
-        let spread: CGFloat = 25
-        quickRect = NSRect(x: center - spread - 9, y: y - 9, width: 18, height: 18)
-        talkRect = NSRect(x: center - 9, y: y - 9, width: 18, height: 18)
-        scrollRect = NSRect(x: center + spread - 9, y: y - 9, width: 18, height: 18)
+        let y: CGFloat = 160
+        let center = baseWidth / 2
+        let spread: CGFloat = 36
+        quickRect = NSRect(x: center - spread - 13, y: y - 13, width: 26, height: 26)
+        talkRect = NSRect(x: center - 13, y: y - 13, width: 26, height: 26)
+        scrollRect = NSRect(x: center + spread - 13, y: y - 13, width: 26, height: 26)
         let ink = NSColor(white: 0.25, alpha: 1)
         NSColor.white.withAlphaComponent(0.92).setFill()
         NSBezierPath(ovalIn: quickRect).fill()
@@ -1533,24 +1550,24 @@ final class MochiView: NSView {
         // The quick note: a pencil
         ink.setStroke()
         let pencil = NSBezierPath()
-        pencil.move(to: NSPoint(x: quickRect.midX - 3, y: quickRect.midY + 3))
-        pencil.line(to: NSPoint(x: quickRect.midX + 3, y: quickRect.midY - 3))
-        pencil.lineWidth = 1.6
+        pencil.move(to: NSPoint(x: quickRect.midX - 4, y: quickRect.midY + 4))
+        pencil.line(to: NSPoint(x: quickRect.midX + 4, y: quickRect.midY - 4))
+        pencil.lineWidth = 2.2
         pencil.lineCapStyle = .round
         pencil.stroke()
 
         // Talk: a microphone
         (recording ? NSColor.white : ink).setStroke()
         let cx = talkRect.midX, cy = talkRect.midY
-        let mic = NSBezierPath(roundedRect: NSRect(x: cx - 2.1, y: cy - 4.2, width: 4.2, height: 6.3), xRadius: 2.1, yRadius: 2.1)
-        mic.lineWidth = 1.2
+        let mic = NSBezierPath(roundedRect: NSRect(x: cx - 3, y: cy - 6, width: 6, height: 9), xRadius: 3, yRadius: 3)
+        mic.lineWidth = 1.6
         mic.stroke()
         let stem = NSBezierPath()
-        stem.move(to: NSPoint(x: cx, y: cy + 2.1))
-        stem.line(to: NSPoint(x: cx, y: cy + 4.2))
-        stem.move(to: NSPoint(x: cx - 2.1, y: cy + 4.2))
-        stem.line(to: NSPoint(x: cx + 2.1, y: cy + 4.2))
-        stem.lineWidth = 1.2
+        stem.move(to: NSPoint(x: cx, y: cy + 3))
+        stem.line(to: NSPoint(x: cx, y: cy + 6))
+        stem.move(to: NSPoint(x: cx - 3, y: cy + 6))
+        stem.line(to: NSPoint(x: cx + 3, y: cy + 6))
+        stem.lineWidth = 1.6
         stem.lineCapStyle = .round
         stem.stroke()
 
@@ -1559,10 +1576,10 @@ final class MochiView: NSView {
         NSBezierPath(ovalIn: scrollRect).fill()
         ink.setStroke()
         let sx = scrollRect.midX, sy = scrollRect.midY
-        let sheet = NSBezierPath(roundedRect: NSRect(x: sx - 4.2, y: sy - 2.8, width: 8.4, height: 9.1), xRadius: 1.5, yRadius: 1.5)
-        sheet.lineWidth = 1.1
+        let sheet = NSBezierPath(roundedRect: NSRect(x: sx - 6, y: sy - 4, width: 12, height: 13), xRadius: 2, yRadius: 2)
+        sheet.lineWidth = 1.5
         sheet.stroke()
-        let roll = NSBezierPath(roundedRect: NSRect(x: sx - 5.6, y: sy - 5.6, width: 11.2, height: 4.2), xRadius: 2.1, yRadius: 2.1)
+        let roll = NSBezierPath(roundedRect: NSRect(x: sx - 8, y: sy - 8, width: 16, height: 6), xRadius: 3, yRadius: 3)
         roll.lineWidth = 1.5
         roll.stroke()
         let lines = NSBezierPath()
@@ -1669,9 +1686,9 @@ final class MochiView: NSView {
     private func drawStatusRing(at center: NSPoint) {
         let arcs = ringArcs(counts)
         guard !arcs.isEmpty else { return }
-        let r: CGFloat = 39
+        let r: CGFloat = 55
         let track = NSBezierPath(ovalIn: NSRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
-        track.lineWidth = 4
+        track.lineWidth = 5
         NSColor.labelColor.withAlphaComponent(0.08).setStroke()
         track.stroke()
         for arc in arcs {
@@ -1710,16 +1727,16 @@ final class MochiView: NSView {
     private func drawSummaryPill() {
         let items: [(Status, Int)] = [(.needsInput, counts.needs), (.running, counts.working), (.ready, counts.done)].filter { $0.1 > 0 }
         guard !items.isEmpty else { return }
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 8, weight: .bold)
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .bold)
         let texts = items.map { NSAttributedString(string: "\($0.1)", attributes: [.font: font, .foregroundColor: NSColor(hex: 0x2B2025)]) }
-        let itemWidths = texts.map { 8 + 2 + $0.size().width }
-        let width = itemWidths.reduce(0, +) + CGFloat(items.count - 1) * 6 + 12
-        let pill = NSRect(x: (bounds.width - width) / 2, y: 105, width: width, height: 14)
+        let itemWidths = texts.map { 12 + 3 + $0.size().width }
+        let width = itemWidths.reduce(0, +) + CGFloat(items.count - 1) * 8 + 16
+        let pill = NSRect(x: (baseWidth - width) / 2, y: 150, width: width, height: 20)
         NSColor.white.withAlphaComponent(0.88).setFill()
-        NSBezierPath(roundedRect: pill, xRadius: 7, yRadius: 7).fill()
-        var x = pill.minX + 6
+        NSBezierPath(roundedRect: pill, xRadius: 10, yRadius: 10).fill()
+        var x = pill.minX + 8
         for (i, item) in items.enumerated() {
-            let icon = NSRect(x: x, y: pill.midY - 4, width: 8, height: 8)
+            let icon = NSRect(x: x, y: pill.midY - 6, width: 12, height: 12)
             switch item.0 {
             case .needsInput:
                 let diamond = NSBezierPath()
@@ -1844,15 +1861,15 @@ final class MochiView: NSView {
         if currentDailyPace == .over { rows[0].append(.paceUp) }
         else if currentDailyPace == .under { rows[0].append(.paceDown) }
 
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 8, weight: .semibold)
-        var gap: CGFloat = 3
-        var pillPad: CGFloat = 10
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
+        var gap: CGFloat = 4
+        var pillPad: CGFloat = 16
         func bitWidth(_ bit: Bit) -> CGFloat {
             switch bit {
-            case .spark, .battery: return 11
-            case .cube, .ghost, .antigravity: return 10
-            case .dot: return 2
-            case .paceUp, .paceDown: return 6.5
+            case .spark, .battery: return 16
+            case .cube, .ghost, .antigravity: return 14
+            case .dot: return 3
+            case .paceUp, .paceDown: return 9
             case .text(let words): return (words as NSString).size(withAttributes: [.font: font]).width
             }
         }
@@ -1862,8 +1879,8 @@ final class MochiView: NSView {
         // Kiro and Cursor together: one row with the battery, the % signs left out and the spacing tighter, as long as it
         // fits her width. Each number sits after its app's mark, so no dot is needed between them
         if showsMultiApps {
-            gap = 2
-            pillPad = 8
+            gap = 3
+            pillPad = 12
             // Several apps and the battery can be wider than her window: keep each mark with its number and
             // move whatever does not fit onto the next row, so nothing is cut off at the edges
             var groups: [[Bit]] = []
@@ -1874,7 +1891,7 @@ final class MochiView: NSView {
                 default: groups.append([bit])
                 }
             }
-            let room = bounds.width - 4 - pillPad
+            let room = baseWidth - 6 - pillPad
             var packed: [[Bit]] = []
             for group in groups {
                 if let last = packed.last, !last.isEmpty, rowWidth(last + group) > room {
@@ -1889,48 +1906,48 @@ final class MochiView: NSView {
         } else if showsBoth, let kiroUsage, let cursorUsage, let power {
             let one: [Bit] = [.ghost, .text("\(kiroUsage.usedPercent)"), .cube, .text("\(cursorUsage.percent)"),
                               .battery(power.percent), .text("\(power.percent)")]
-            gap = 2
-            if rowWidth(one) + 8 <= bounds.width - 4 {
+            gap = 3
+            if rowWidth(one) + 12 <= baseWidth - 6 {
                 rows = [one]
-                pillPad = 8
+                pillPad = 12
             } else {
-                gap = 3
+                gap = 4
             }
         }
-        let lineHeight: CGFloat = 11
-        let width = min(bounds.width - 4, (rows.map(rowWidth).max() ?? 0) + pillPad)
-        let height = lineHeight * CGFloat(rows.count) + 6
-        let pill = NSRect(x: (bounds.width - width) / 2, y: 5, width: width, height: height)
+        let lineHeight: CGFloat = 16
+        let width = min(baseWidth - 6, (rows.map(rowWidth).max() ?? 0) + pillPad)
+        let height = lineHeight * CGFloat(rows.count) + 8
+        let pill = NSRect(x: (baseWidth - width) / 2, y: 8, width: width, height: height)
         usagePill = pill
         Usage.color(stress).withAlphaComponent(0.9).setFill()
-        NSBezierPath(roundedRect: pill, xRadius: 6, yRadius: 6).fill()
+        NSBezierPath(roundedRect: pill, xRadius: 8, yRadius: 8).fill()
         NSColor.white.set()
-        var y = pill.minY + 3
+        var y = pill.minY + 4
         for row in rows {
             var x = pill.midX - rowWidth(row) / 2
             for bit in row {
                 let w = bitWidth(bit)
                 switch bit {
-                case .spark: drawClaudeSpark(in: NSRect(x: x, y: y, width: 11, height: 11))
-                case .cube: drawCursorCube(in: NSRect(x: x, y: y, width: 10, height: 11), crease: Usage.color(stress).withAlphaComponent(0.9))
-                case .ghost: drawKiroGhost(in: NSRect(x: x, y: y, width: 10, height: 11), eyes: Usage.color(stress).withAlphaComponent(0.9))
-                case .antigravity: drawAntigravityMark(in: NSRect(x: x, y: y, width: 10, height: 11), color: .white)
-                case .battery(let percent): drawPillBattery(percent, in: NSRect(x: x, y: y, width: 11, height: 11))
+                case .spark: drawClaudeSpark(in: NSRect(x: x, y: y, width: 16, height: 16))
+                case .cube: drawCursorCube(in: NSRect(x: x, y: y, width: 14, height: 16), crease: Usage.color(stress).withAlphaComponent(0.9))
+                case .ghost: drawKiroGhost(in: NSRect(x: x, y: y, width: 14, height: 16), eyes: Usage.color(stress).withAlphaComponent(0.9))
+                case .antigravity: drawAntigravityMark(in: NSRect(x: x, y: y, width: 14, height: 16), color: .white)
+                case .battery(let percent): drawPillBattery(percent, in: NSRect(x: x, y: y, width: 16, height: 16))
                 case .dot:
-                    NSBezierPath(ovalIn: NSRect(x: x, y: y + 4.5, width: 2, height: 2)).fill()
+                    NSBezierPath(ovalIn: NSRect(x: x, y: y + 6.5, width: 3, height: 3)).fill()
                 case .paceUp:
                     let tri = NSBezierPath()
-                    tri.move(to: NSPoint(x: x + 3.2, y: y + 2.5))
-                    tri.line(to: NSPoint(x: x + 6.4, y: y + 8))
-                    tri.line(to: NSPoint(x: x, y: y + 8))
+                    tri.move(to: NSPoint(x: x + 4.5, y: y + 3.5))
+                    tri.line(to: NSPoint(x: x + 9, y: y + 11.5))
+                    tri.line(to: NSPoint(x: x, y: y + 11.5))
                     tri.close()
                     NSColor.white.setFill()
                     tri.fill()
                 case .paceDown:
                     let tri = NSBezierPath()
-                    tri.move(to: NSPoint(x: x, y: y + 3))
-                    tri.line(to: NSPoint(x: x + 6.4, y: y + 3))
-                    tri.line(to: NSPoint(x: x + 3.2, y: y + 8.5))
+                    tri.move(to: NSPoint(x: x, y: y + 4.5))
+                    tri.line(to: NSPoint(x: x + 9, y: y + 4.5))
+                    tri.line(to: NSPoint(x: x + 4.5, y: y + 12.5))
                     tri.close()
                     NSColor.white.setFill()
                     tri.fill()
@@ -2055,7 +2072,8 @@ final class MochiView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         if !dragged {
-            let point = convert(event.locationInWindow, from: nil)
+            let raw = convert(event.locationInWindow, from: nil)
+            let point = NSPoint(x: raw.x / uiScale, y: raw.y / uiScale)
             if quickRect.insetBy(dx: -4, dy: -4).contains(point) { onQuickNote?() }
             else if talkRect.insetBy(dx: -4, dy: -4).contains(point) { onTalk?() }
             else if scrollRect.insetBy(dx: -4, dy: -4).contains(point) { onScroll?() }
@@ -7649,7 +7667,7 @@ enum Shortcuts {
 }
 
 final class Mochi: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate, NSMenuDelegate {
-    let window = floatingPanel(size: NSSize(width: 96, height: 126))
+    let window = floatingPanel(size: NSSize(width: (baseWindowSize.width * mochiScale).rounded(), height: (baseWindowSize.height * mochiScale).rounded()))
     let view = MochiView()
     let bubble = floatingPanel(size: NSSize(width: 260, height: 40))
     let bubbleView = BubbleView()
@@ -9776,6 +9794,24 @@ final class NotePanel: NSPanel {
             item.state = i == skinIndex ? .on : .off
         }
         skinItem.submenu = skinMenu
+        let sizeItem = menu.addItem(withTitle: "Size (\(Int((mochiScale * 100).rounded()))%)", action: nil, keyEquivalent: "")
+        let sizeMenu = NSMenu()
+        let sliderHost = NSView(frame: NSRect(x: 0, y: 0, width: 170, height: 32))
+        let slider = NSSlider(value: Double(mochiScale), minValue: 0.5, maxValue: 1.5, target: self, action: #selector(menuScaleSlider(_:)))
+        slider.frame = NSRect(x: 16, y: 6, width: 138, height: 20)
+        slider.isContinuous = true
+        sliderHost.addSubview(slider)
+        let sliderItem = NSMenuItem()
+        sliderItem.view = sliderHost
+        sizeMenu.addItem(sliderItem)
+        sizeMenu.addItem(.separator())
+        for pct in [50, 70, 85, 100, 125, 150] {
+            let item = sizeMenu.addItem(withTitle: "\(pct)%", action: #selector(menuPickScale(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = pct
+            item.state = abs(Int((mochiScale * 100).rounded()) - pct) <= 2 ? .on : .off
+        }
+        sizeItem.submenu = sizeMenu
         let toggle = menu.addItem(withTitle: "Also show Mac notifications (top-right corner)", action: #selector(menuToggleNotifications), keyEquivalent: "")
         toggle.target = self
         toggle.state = macNotifications ? .on : .off
@@ -9919,6 +9955,30 @@ final class NotePanel: NSPanel {
         window.setFrameOrigin(NSPoint(x: screen.maxX - 150, y: screen.minY + 40))
         UserDefaults.standard.removeObject(forKey: "origin")
         placeBubble()
+    }
+
+    func applyScale(_ raw: CGFloat) {
+        let s = min(1.5, max(0.5, raw))
+        mochiScale = s
+        view.uiScale = s
+        let mid = NSPoint(x: window.frame.midX, y: window.frame.midY)
+        let newSize = NSSize(width: (baseWindowSize.width * s).rounded(), height: (baseWindowSize.height * s).rounded())
+        let newOrigin = NSPoint(x: (mid.x - newSize.width / 2).rounded(), y: (mid.y - newSize.height / 2).rounded())
+        window.setFrame(NSRect(origin: newOrigin, size: newSize), display: true)
+        view.frame = NSRect(origin: .zero, size: newSize)
+        view.needsDisplay = true
+        UserDefaults.standard.set([newOrigin.x, newOrigin.y], forKey: "origin")
+        if bubble.isVisible { placeBubble() }
+        if !cards.isEmpty || briefPanel.isVisible { placeCards() }
+        if note.isVisible { placeNote() }
+    }
+
+    @objc func menuPickScale(_ sender: NSMenuItem) {
+        applyScale(CGFloat(sender.tag) / 100.0)
+    }
+
+    @objc func menuScaleSlider(_ sender: NSSlider) {
+        applyScale(CGFloat(sender.doubleValue))
     }
 }
 
