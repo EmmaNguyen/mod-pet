@@ -874,7 +874,7 @@ func choiceCardShows(for decision: String) -> Bool { decision != "auto" }
 
 // MARK: - Mochi's window
 
-let scale: CGFloat = 5
+let scale: CGFloat = 3.5
 let petSize = CGFloat(16) * scale
 
 /// The Agents box: each agent running now, with its task and how long it has run. It redraws as the runs change
@@ -1423,9 +1423,9 @@ final class MochiView: NSView {
         usageTired = max(frontUsage, power.map { 100 - $0.percent } ?? 0) >= 70
 
         let originX = (bounds.width - petSize) / 2
-        let originY = 46 - lift // the usage label above her, the two buttons below
+        let originY = 42 - lift // the usage label above her, the two buttons below
         // The ring hides until the pointer comes near her
-        if ringShows(nearby: nearby || forceShow) { drawStatusRing(at: NSPoint(x: bounds.width / 2, y: 46 + petSize / 2)) }
+        if ringShows(nearby: nearby || forceShow) { drawStatusRing(at: NSPoint(x: bounds.width / 2, y: 42 + petSize / 2)) }
         ctx.saveGState()
         ctx.translateBy(x: originX + petSize / 2, y: originY + petSize / 2)
         ctx.rotate(by: tilt)
@@ -1518,9 +1518,9 @@ final class MochiView: NSView {
 
     /// Two round buttons under her: a quick note to start a session, and talk to Mochi (red while listening)
     private func drawButtons() {
-        let y: CGFloat = 160
+        let y: CGFloat = 128
         let center = bounds.width / 2
-        let spread: CGFloat = 36
+        let spread: CGFloat = 34
         quickRect = NSRect(x: center - spread - 13, y: y - 13, width: 26, height: 26)
         talkRect = NSRect(x: center - 13, y: y - 13, width: 26, height: 26)
         scrollRect = NSRect(x: center + spread - 13, y: y - 13, width: 26, height: 26)
@@ -1669,9 +1669,9 @@ final class MochiView: NSView {
     private func drawStatusRing(at center: NSPoint) {
         let arcs = ringArcs(counts)
         guard !arcs.isEmpty else { return }
-        let r: CGFloat = 55
+        let r: CGFloat = 39
         let track = NSBezierPath(ovalIn: NSRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
-        track.lineWidth = 5
+        track.lineWidth = 4
         NSColor.labelColor.withAlphaComponent(0.08).setStroke()
         track.stroke()
         for arc in arcs {
@@ -1714,7 +1714,7 @@ final class MochiView: NSView {
         let texts = items.map { NSAttributedString(string: "\($0.1)", attributes: [.font: font, .foregroundColor: NSColor(hex: 0x2B2025)]) }
         let itemWidths = texts.map { 12 + 3 + $0.size().width }
         let width = itemWidths.reduce(0, +) + CGFloat(items.count - 1) * 8 + 16
-        let pill = NSRect(x: (bounds.width - width) / 2, y: 150, width: width, height: 20)
+        let pill = NSRect(x: (bounds.width - width) / 2, y: 118, width: width, height: 20)
         NSColor.white.withAlphaComponent(0.88).setFill()
         NSBezierPath(roundedRect: pill, xRadius: 10, yRadius: 10).fill()
         var x = pill.minX + 8
@@ -7649,7 +7649,7 @@ enum Shortcuts {
 }
 
 final class Mochi: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate, NSMenuDelegate {
-    let window = floatingPanel(size: NSSize(width: 130, height: 178))
+    let window = floatingPanel(size: NSSize(width: 130, height: 148))
     let view = MochiView()
     let bubble = floatingPanel(size: NSSize(width: 260, height: 40))
     let bubbleView = BubbleView()
