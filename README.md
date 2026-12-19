@@ -367,6 +367,7 @@ Claude didn't have a pet, so I made one for myself. I wanted a companion that li
 16. **Kiro.** Kiro credits on the label and in the usage box, updated live as you work, and Kiro chats and time in the morning brief and wrap-up.
 17. **Agents and schedules.** Agents, scheduled tasks and cloud agents from Claude, Cursor and Kiro in one box and in the morning brief, each linked back to its app, with missed runs flagged, and Hide, Pause and Delete on the row.
 18. **Antigravity.** Antigravity dual-pool quota on the pill, daily pacing cues (`▲`/sweat drop and `▼`/sparkle), compact 2-column and unified multi-app usage boxes, plus live Antigravity sessions and working time in the morning brief and 6 PM wrap-up.
+19. **Customizable size.** Right-click → **Size** to scale Mochi, her usage pill, buttons, and badges from `0.5×` to `1.5×` with a live slider or presets.
 
 </details>
 
