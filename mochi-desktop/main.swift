@@ -3075,6 +3075,9 @@ final class BriefView: NSView {
     /// "All chats" in the compact brief's Latest heading
     var onAllChats: (() -> Void)?
     private var allChatsRect = NSRect.zero
+    /// Toggle between Expanded (with 7-day pacing graph) and Compact (bars + tip) for the Antigravity quota block
+    var onToggleQuota: (() -> Void)?
+    private var quotaToggleRect = NSRect.zero
     /// The top-chat rows that open a chat, and the one under the pointer
 
     /// Duet's plum for small labels, lighter in Dark mode so it still reads on the glass
@@ -3090,6 +3093,7 @@ final class BriefView: NSView {
         actionHits = []
         latestHits = []
         allChatsRect = .zero
+        quotaToggleRect = .zero
         let title = content.title.hasSuffix(".") ? String(content.title.dropLast()) : content.title
         drawLine(title, .systemFont(ofSize: 18, weight: .semibold), .labelColor, x: pad, y: y, width: inner - 150, draw: draw)
         drawLine(content.date, .systemFont(ofSize: 11, weight: .semibold), duetPlum, x: pad, y: y + 6, width: inner - 58, align: .right, draw: draw)
@@ -3117,6 +3121,9 @@ final class BriefView: NSView {
             NSRect(x: pad, y: y, width: inner, height: 0.5).fill()
         }
         y += 8
+        if let quota = content.antigravityQuota, let metrics = AntigravityQuotaMetrics.compute(from: quota, isEvening: content.isEvening) {
+            y = drawAntigravityQuotaBlock(quota: quota, metrics: metrics, y: y, draw: draw) + 10
+        }
         if !content.today.isEmpty || content.hiddenCount > 0 {
             drawLine("Today", .systemFont(ofSize: 11, weight: .semibold), duetPlum, x: pad, y: y, width: inner / 2, draw: draw)
             if content.hiddenCount > 0 {
@@ -3156,6 +3163,283 @@ final class BriefView: NSView {
             y += 22
         }
         return y + 10
+    }
+
+    /// Draws the Antigravity quota tracker block inside the Morning Brief and Daily Wrap-up
+    private func drawAntigravityQuotaBlock(quota: AntigravityUsage, metrics m: AntigravityQuotaMetrics, y start: CGFloat, draw: Bool) -> CGFloat {
+        let pad: CGFloat = 18
+        let inner = Self.width - pad * 2
+        var y = start
+        let expanded = UserDefaults.standard.object(forKey: "mochi.briefQuotaExpanded") as? Bool ?? true
+
+        // Section header row: icon + label on left, toggle + delta on right
+        if draw {
+            drawAntigravityMark(in: NSRect(x: pad, y: y + 1, width: 10, height: 12), color: NSColor(hex: 0x4DA3FF))
+        }
+        drawLine("Antigravity quota", .systemFont(ofSize: 11, weight: .semibold), duetPlum, x: pad + 15, y: y, width: inner * 0.45, draw: draw)
+
+        let toggleText = expanded ? "Compact" : "Graph"
+        let toggleFont = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
+        let toggleW = ceil((toggleText as NSString).size(withAttributes: [.font: toggleFont]).width) + 2
+        let toggleX = pad + inner - toggleW
+        drawLine(toggleText, toggleFont, .linkColor, x: toggleX, y: y + 0.5, width: toggleW, align: .right, draw: draw)
+        quotaToggleRect = NSRect(x: toggleX - 6, y: y - 3, width: toggleW + 12, height: 19)
+
+        let deltaFont = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
+        let deltaW = ceil((m.deltaText as NSString).size(withAttributes: [.font: deltaFont]).width) + 2
+        drawLine(m.deltaText, deltaFont, .secondaryLabelColor, x: toggleX - 10 - deltaW, y: y + 0.5, width: deltaW, align: .right, draw: draw)
+        y += 18
+
+        // Subcard sizing
+        let cp: CGFloat = 11
+        let cw = inner - cp * 2
+        let tipFont = NSFont.systemFont(ofSize: 10.5, weight: .regular)
+        let tipAttr = tipAttributedString(metrics: m, font: tipFont)
+        let tipBounds = tipAttr.boundingRect(with: NSSize(width: cw - 16, height: 80), options: [.usesLineFragmentOrigin, .usesFontLeading])
+        let tipH = max(24, ceil(tipBounds.height) + 11)
+        let graphH: CGFloat = expanded ? 92 : 0
+        let cardH: CGFloat = cp + 22 + 3 * 24 + 14 + graphH + (expanded ? 8 : 2) + tipH + cp
+
+        let cardRect = NSRect(x: pad, y: y, width: inner, height: cardH)
+        if draw {
+            let fill = adaptiveColor(NSColor.black.withAlphaComponent(0.032), NSColor.white.withAlphaComponent(0.055))
+            let stroke = adaptiveColor(NSColor.black.withAlphaComponent(0.08), NSColor.white.withAlphaComponent(0.095))
+            let path = NSBezierPath(roundedRect: cardRect, xRadius: 12, yRadius: 12)
+            fill.setFill()
+            path.fill()
+            path.lineWidth = 0.75
+            stroke.setStroke()
+            path.stroke()
+        }
+
+        var cy = y + cp
+
+        // Pill + reset countdown
+        let pillText = String(format: "%.2f× %@", m.paceRatio, m.statusLabel)
+        let pillFont = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold)
+        let pillW = ceil((pillText as NSString).size(withAttributes: [.font: pillFont]).width) + 16
+        let pillRect = NSRect(x: pad + cp, y: cy, width: pillW, height: 18)
+        if draw {
+            m.pillBackground.setFill()
+            NSBezierPath(roundedRect: pillRect, xRadius: 9, yRadius: 9).fill()
+        }
+        drawLine(pillText, pillFont, m.pillForeground, x: pillRect.minX, y: pillRect.minY + 2, width: pillRect.width, align: .center, draw: draw)
+
+        let resetFont = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
+        drawLine("Resets in \(m.remainingText)", resetFont, .secondaryLabelColor, x: pillRect.maxX + 6, y: cy + 2, width: cw - pillW - 6, align: .right, draw: draw)
+        cy += 24
+
+        // Three compact progress bars
+        let trackColor = adaptiveColor(NSColor.black.withAlphaComponent(0.11), NSColor.white.withAlphaComponent(0.14))
+        let tickColor = adaptiveColor(NSColor(hex: 0x1D1D1F), NSColor.white.withAlphaComponent(0.92))
+        let claudeColor = NSColor(hex: 0xE07A5F)
+
+        func drawBarRow(label: String, bold: Bool, used: Int, rightSub: String, color: NSColor, tickPct: Double?) {
+            let lFont = NSFont.systemFont(ofSize: 11, weight: bold ? .semibold : .medium)
+            drawLine(label, lFont, bold ? .labelColor : .secondaryLabelColor, x: pad + cp, y: cy, width: cw * 0.48, draw: draw)
+            let rightText = "\(used)% used · \(rightSub)"
+            let rFont = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
+            drawLine(rightText, rFont, .secondaryLabelColor, x: pad + cp + cw * 0.42, y: cy + 0.5, width: cw * 0.58, align: .right, draw: draw)
+            let barY = cy + 16
+            let barRect = NSRect(x: pad + cp, y: barY, width: cw, height: 5.5)
+            if draw {
+                trackColor.setFill()
+                NSBezierPath(roundedRect: barRect, xRadius: 2.75, yRadius: 2.75).fill()
+                if used > 0 {
+                    let fw = max(4, cw * CGFloat(min(100, used)) / 100.0)
+                    color.setFill()
+                    NSBezierPath(roundedRect: NSRect(x: barRect.minX, y: barRect.minY, width: fw, height: barRect.height), xRadius: 2.75, yRadius: 2.75).fill()
+                }
+                if let tickPct {
+                    let tx = barRect.minX + cw * CGFloat(min(1, max(0, tickPct / 100.0)))
+                    tickColor.setFill()
+                    NSBezierPath(roundedRect: NSRect(x: tx - 1, y: barRect.minY - 2.5, width: 2, height: 10.5), xRadius: 1, yRadius: 1).fill()
+                }
+            }
+            cy += 24
+        }
+
+        drawBarRow(label: "Gemini · Weekly", bold: true, used: m.geminiWeekUsed, rightSub: "\(m.geminiWeekLeft)% left", color: m.barColor, tickPct: m.elapsedPercent)
+        let g5Color: NSColor = m.gemini5hUsed >= 85 ? NSColor(hex: 0xE03131) : (m.gemini5hUsed >= 65 ? NSColor(hex: 0xF08C00) : NSColor(hex: 0x30C24B))
+        drawBarRow(label: "Gemini · 5-Hour", bold: false, used: m.gemini5hUsed, rightSub: "\(m.gemini5hLeft)% left", color: g5Color, tickPct: nil)
+        drawBarRow(label: "Claude & GPT", bold: false, used: m.claudeWeekUsed, rightSub: "5h \(m.claude5hLeft)% left", color: claudeColor, tickPct: m.claudeElapsedPercent)
+
+        // Cycle elapsed micro caption
+        let capFont = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+        drawLine(String(format: "Cycle %.1f%% elapsed", m.elapsedPercent), capFont, .tertiaryLabelColor, x: pad + cp, y: cy - 1, width: cw * 0.55, draw: draw)
+        drawLine(m.resetClockText, capFont, .tertiaryLabelColor, x: pad + cp + cw * 0.55, y: cy - 1, width: cw * 0.45, align: .right, draw: draw)
+        cy += 14
+
+        // Mini 7-day pacing graph (Expanded only)
+        if expanded {
+            if draw {
+                NSColor.labelColor.withAlphaComponent(0.08).setFill()
+                NSRect(x: pad + cp, y: cy, width: cw, height: 0.5).fill()
+            }
+            cy += 6
+            drawLine("7-day pace", .systemFont(ofSize: 10.5, weight: .semibold), .secondaryLabelColor, x: pad + cp, y: cy, width: cw * 0.35, draw: draw)
+            let legendFont = NSFont.systemFont(ofSize: 9.5, weight: .medium)
+            drawLine("G · C/G · ±12% · Est", legendFont, .tertiaryLabelColor, x: pad + cp + cw * 0.35, y: cy + 0.5, width: cw * 0.65, align: .right, draw: draw)
+            cy += 15
+            if draw {
+                drawPaceGraph(metrics: m, in: NSRect(x: pad + cp, y: cy, width: cw, height: 68))
+            }
+            cy += 74
+        } else {
+            cy += 2
+        }
+
+        // Actionable one-line budget tip
+        let tipRect = NSRect(x: pad + cp, y: cy, width: cw, height: tipH)
+        if draw {
+            m.tipBackground.setFill()
+            let tp = NSBezierPath(roundedRect: tipRect, xRadius: 8, yRadius: 8)
+            tp.fill()
+            tp.lineWidth = 0.6
+            m.tipBorder.setStroke()
+            tp.stroke()
+            tipAttr.draw(in: NSRect(x: tipRect.minX + 8, y: tipRect.minY + 5.5, width: tipRect.width - 16, height: tipRect.height - 9))
+        }
+
+        return y + cardH
+    }
+
+    private func tipAttributedString(metrics m: AntigravityQuotaMetrics, font: NSFont) -> NSAttributedString {
+        let boldFont = NSFont.systemFont(ofSize: font.pointSize, weight: .semibold)
+        let para = NSMutableParagraphStyle()
+        para.lineSpacing = 1.5
+        let out = NSMutableAttributedString()
+        let baseAttrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: m.tipForeground, .paragraphStyle: para]
+        let boldAttrs: [NSAttributedString.Key: Any] = [.font: boldFont, .foregroundColor: m.tipForeground, .paragraphStyle: para]
+        if m.isEvening {
+            out.append(NSAttributedString(string: "Tomorrow's cap: ", attributes: baseAttrs))
+            out.append(NSAttributedString(string: String(format: "%.1f%%/day", m.dailyBudget), attributes: boldAttrs))
+            out.append(NSAttributedString(string: " (proj. \(Int(m.projectedAtReset.rounded()))% at reset).", attributes: baseAttrs))
+        } else {
+            out.append(NSAttributedString(string: "Safe cap: ", attributes: baseAttrs))
+            out.append(NSAttributedString(string: String(format: "%.1f%%/day", m.dailyBudget), attributes: boldAttrs))
+            out.append(NSAttributedString(string: " on Gemini.", attributes: baseAttrs))
+        }
+        if m.claudeWeekLeft >= 20 {
+            out.append(NSAttributedString(string: " Route tests & reviews to Claude/GPT (", attributes: baseAttrs))
+            out.append(NSAttributedString(string: "\(m.claudeWeekLeft)% left", attributes: boldAttrs))
+            out.append(NSAttributedString(string: ").", attributes: baseAttrs))
+        }
+        return out
+    }
+
+    private func drawPaceGraph(metrics m: AntigravityQuotaMetrics, in rect: NSRect) {
+        let padL: CGFloat = 24, padR: CGFloat = 6, padT: CGFloat = 6, padB: CGFloat = 15
+        let cw = rect.width - padL - padR
+        let ch = rect.height - padT - padB
+        let maxY: CGFloat = 110
+        let sx: (Double) -> CGFloat = { day in rect.minX + padL + CGFloat(min(7, max(0, day)) / 7.0) * cw }
+        let sy: (Double) -> CGFloat = { pct in rect.minY + padT + ch - (CGFloat(min(Double(maxY), max(0, pct))) / maxY) * ch }
+
+        let gridColor = adaptiveColor(NSColor.black.withAlphaComponent(0.07), NSColor.white.withAlphaComponent(0.09))
+        let labelAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .regular), .foregroundColor: NSColor.tertiaryLabelColor]
+        for v in [0.0, 50.0, 100.0] {
+            let gy = sy(v)
+            gridColor.setFill()
+            NSRect(x: rect.minX + padL, y: gy, width: cw, height: 0.6).fill()
+            let s = "\(Int(v))" as NSString
+            let sz = s.size(withAttributes: labelAttrs)
+            s.draw(at: NSPoint(x: rect.minX + padL - sz.width - 4, y: gy - sz.height / 2), withAttributes: labelAttrs)
+        }
+
+        // Shaded ±12% on-pace corridor
+        let band = NSBezierPath()
+        let bandCoords: [(Double, Double)] = [(0, 12), (6.16, 100), (7, 100), (7, 88), (0.84, 0), (0, 0)]
+        band.move(to: NSPoint(x: sx(bandCoords[0].0), y: sy(bandCoords[0].1)))
+        for p in bandCoords.dropFirst() { band.line(to: NSPoint(x: sx(p.0), y: sy(p.1))) }
+        band.close()
+        NSColor(hex: 0x30C24B).withAlphaComponent(0.11).setFill()
+        band.fill()
+
+        // Dotted even-pace baseline (14.3%/day)
+        let basePath = NSBezierPath()
+        basePath.move(to: NSPoint(x: sx(0), y: sy(0)))
+        basePath.line(to: NSPoint(x: sx(7), y: sy(100)))
+        basePath.lineWidth = 1.1
+        basePath.setLineDash([2.5, 3], count: 2, phase: 0)
+        NSColor(hex: 0x30C24B).withAlphaComponent(0.48).setStroke()
+        basePath.stroke()
+
+        // Claude & GPT cumulative curve on its own Day 0..7 cycle
+        let cPts = m.claudeCurvePoints
+        if cPts.count >= 2 && m.claudeWeekUsed > 0 {
+            let cLine = NSBezierPath()
+            cLine.move(to: NSPoint(x: sx(cPts[0].0), y: sy(cPts[0].1)))
+            for p in cPts.dropFirst() { cLine.line(to: NSPoint(x: sx(p.0), y: sy(p.1))) }
+            cLine.lineWidth = 1.6
+            cLine.lineJoinStyle = .round
+            cLine.lineCapStyle = .round
+            NSColor(hex: 0xA78BFA).setStroke()
+            cLine.stroke()
+            let cNowX = sx(m.claudeElapsedDays), cNowY = sy(Double(m.claudeWeekUsed))
+            let cDot = NSBezierPath(ovalIn: NSRect(x: cNowX - 3, y: cNowY - 3, width: 6, height: 6))
+            NSColor(hex: 0xA78BFA).setFill()
+            cDot.fill()
+        }
+
+        // Actual cumulative points (Gemini)
+        let pts = m.curvePoints
+        if pts.count >= 2 {
+            let linePath = NSBezierPath()
+            linePath.move(to: NSPoint(x: sx(pts[0].0), y: sy(pts[0].1)))
+            for p in pts.dropFirst() { linePath.line(to: NSPoint(x: sx(p.0), y: sy(p.1))) }
+            let areaPath = linePath.copy() as! NSBezierPath
+            areaPath.line(to: NSPoint(x: sx(pts.last!.0), y: sy(0)))
+            areaPath.line(to: NSPoint(x: sx(pts[0].0), y: sy(0)))
+            areaPath.close()
+            NSColor(hex: 0x4DA3FF).withAlphaComponent(0.16).setFill()
+            areaPath.fill()
+
+            linePath.lineWidth = 1.8
+            linePath.lineJoinStyle = .round
+            linePath.lineCapStyle = .round
+            NSColor(hex: 0x4DA3FF).setStroke()
+            linePath.stroke()
+        }
+
+        // Dashed damped projection to reset
+        let nowX = sx(m.elapsedDays), nowY = sy(Double(m.geminiWeekUsed))
+        let projYVal = min(108.0, m.projectedAtReset)
+        let projPath = NSBezierPath()
+        projPath.move(to: NSPoint(x: nowX, y: nowY))
+        projPath.line(to: NSPoint(x: sx(7), y: sy(projYVal)))
+        projPath.lineWidth = 1.4
+        projPath.setLineDash([4, 3], count: 2, phase: 0)
+        m.projColor.setStroke()
+        projPath.stroke()
+
+        // Projected % label
+        let projLabel = "~\(Int(m.projectedAtReset.rounded()))%" as NSString
+        let projAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .semibold), .foregroundColor: m.projColor]
+        let psz = projLabel.size(withAttributes: projAttrs)
+        projLabel.draw(at: NSPoint(x: sx(7) - psz.width - 1, y: max(rect.minY, sy(projYVal) - psz.height - 2)), withAttributes: projAttrs)
+
+        // "Now" dot with ring
+        let ringColor = adaptiveColor(.white, NSColor(hex: 0x2A2B30))
+        let dotRect = NSRect(x: nowX - 3.5, y: nowY - 3.5, width: 7, height: 7)
+        let dot = NSBezierPath(ovalIn: dotRect)
+        NSColor(hex: 0x4DA3FF).setFill()
+        dot.fill()
+        ringColor.setStroke()
+        dot.lineWidth = 1.5
+        dot.stroke()
+
+        // Normalized 7-day cycle ticks along X axis (so both pools align on Day 0..7)
+        let dayAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 9, weight: .regular), .foregroundColor: NSColor.tertiaryLabelColor]
+        for (day, text) in [(0.0, "Day 0"), (2.0, "Day 2"), (4.0, "Day 4"), (7.0, "Day 7")] {
+            let lbl = text as NSString
+            let sz = lbl.size(withAttributes: dayAttrs)
+            let tx: CGFloat
+            if day == 0 { tx = sx(day) }
+            else if day == 7 { tx = sx(day) - sz.width }
+            else { tx = sx(day) - sz.width / 2 }
+            lbl.draw(at: NSPoint(x: tx, y: rect.maxY - sz.height - 1), withAttributes: dayAttrs)
+        }
     }
 
     /// The wrap-up's week in a short chart: each day's working time, Antigravity, Claude, Cursor and Kiro stacked
@@ -3600,6 +3884,7 @@ final class BriefView: NSView {
         if pinRect.insetBy(dx: -6, dy: -6).contains(point) { onPin?(); return }
         if let hit = actionHits.first(where: { $0.0.contains(point) }) { onAction?(hit.1, hit.2); return }
         if allChatsRect.contains(point) { onAllChats?(); return }
+        if quotaToggleRect.contains(point) { onToggleQuota?(); return }
         if let hit = latestHits.first(where: { $0.0.contains(point) }) { openChat(hit.1); return }
         if let hit = scheduleItems.first(where: { $0.0.contains(point) }), let link = hit.2 { openChat(link) }
     }
@@ -4494,6 +4779,9 @@ struct BriefContent {
     /// The wrap-up's working and waiting time today, shown on the compact numbers line
     var workingToday: Int?
     var waitingToday = 0
+    /// Live Antigravity quota tracker for Morning Brief & Daily Wrap-up
+    var antigravityQuota: AntigravityUsage?
+    var isEvening = false
 }
 
 /// A title for a compact row: no "Cursor ·" in front, since the badge says the app, and no stray "\\n"
@@ -4534,7 +4822,7 @@ func latestSessions(_ chats: [Chat], limit: Int = 7) -> [Chat] {
 
 /// The morning brief ("morning") or the 6 PM wrap-up ("evening"): big numbers first, then what needs you, the week and the top chats
 func briefContent(kind: String, chats: [Chat], log: DayLog, now: Date, offer: ResetOffer?, cursorByDay: [String: Int]? = nil, kiro: KiroBrief? = nil,
-                  antigravity: AntigravityBrief? = nil, automations: AutomationSnapshot? = nil, hiddenCount: Int = 0) -> BriefContent {
+                  antigravity: AntigravityBrief? = nil, antigravityQuota: AntigravityUsage? = nil, automations: AutomationSnapshot? = nil, hiddenCount: Int = 0) -> BriefContent {
     // Duet's soft pastels: rose for what needs you, blue for what runs, sage for what is done
     // Light tints in Light mode, deep tints in Dark mode, so they follow the Mac's appearance
     let red = (ink: adaptiveColor(NSColor(hex: 0x7A4658), NSColor(hex: 0xF3C9D6)), fill: adaptiveColor(NSColor(hex: 0xF6D9D5), NSColor(hex: 0x4A2E36)))
@@ -4623,6 +4911,8 @@ func briefContent(kind: String, chats: [Chat], log: DayLog, now: Date, offer: Re
     if kind == "morning" || kind == "evening" {
         content.compact = true
         content.hiddenCount = hiddenCount
+        content.antigravityQuota = antigravityQuota
+        content.isEvening = (kind == "evening")
         content.today = compactToday(chats: chats, kiro: kiro, antigravity: antigravity, automations: automations, now: now)
         content.latest = compactLatest(chats: chats, kiro: kiro, antigravity: antigravity)
     }
@@ -5659,7 +5949,7 @@ struct AntigravityGroup: Equatable, Codable {
 enum DailyPace { case over, onPace, under }
 
 func weeklyDailyPace(usedPercent: Int, resets: Date?, now: Date = Date()) -> DailyPace {
-    guard let resets else { return .onPace }
+    guard let resets, resets > now else { return .onPace }
     let cycle: TimeInterval = 7 * 86_400
     let left = max(0, min(cycle, resets.timeIntervalSince(now)))
     let expected = Int(((1.0 - left / cycle) * 100).rounded())
@@ -5715,6 +6005,269 @@ struct AntigravityUsage: Equatable, Codable {
         if let data = try? encoder.encode(self) {
             try? data.write(to: Self.cacheFile)
         }
+        AntigravityQuotaHistory.record(self)
+    }
+}
+
+/// Compact snapshot persisted in ~/.claude/mochi/antigravity-usage-history.json for pacing curves & deltas
+struct AntigravityQuotaSnapshot: Codable, Equatable {
+    var at: Date
+    var geminiWeekUsed: Int
+    var gemini5hUsed: Int
+    var claudeWeekUsed: Int
+    var claude5hLeft: Int
+    var resetTime: Date?
+    var claudeResetTime: Date? = nil
+}
+
+enum AntigravityQuotaHistory {
+    static var fileURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/mochi/antigravity-usage-history.json")
+    }
+
+    static func read() -> [AntigravityQuotaSnapshot] {
+        guard let data = try? Data(contentsOf: fileURL) else { return [] }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return (try? decoder.decode([AntigravityQuotaSnapshot].self, from: data)) ?? []
+    }
+
+    static func write(_ items: [AntigravityQuotaSnapshot]) {
+        let folder = fileURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        if let data = try? encoder.encode(items) {
+            try? data.write(to: fileURL)
+        }
+    }
+
+    static func snapshot(from usage: AntigravityUsage) -> AntigravityQuotaSnapshot? {
+        let gGroup = usage.groups.first { $0.name.lowercased().contains("gemini") } ?? usage.groups.first
+        guard let gGroup else { return nil }
+        let gWeek = gGroup.buckets.first { $0.window.lowercased() == "weekly" } ?? gGroup.buckets.first
+        let g5h = gGroup.buckets.first { $0.window.lowercased().contains("5") || $0.name.lowercased().contains("5") }
+        let cGroup = usage.groups.first { $0.name.lowercased().contains("claude") || $0.name.lowercased().contains("gpt") }
+        let cWeek = cGroup?.buckets.first { $0.window.lowercased() == "weekly" } ?? cGroup?.buckets.first
+        let c5h = cGroup?.buckets.first { $0.window.lowercased().contains("5") || $0.name.lowercased().contains("5") }
+        return AntigravityQuotaSnapshot(
+            at: usage.at,
+            geminiWeekUsed: gWeek?.usedPercent ?? 0,
+            gemini5hUsed: g5h?.usedPercent ?? 0,
+            claudeWeekUsed: cWeek?.usedPercent ?? 0,
+            claude5hLeft: c5h.map { 100 - $0.usedPercent } ?? (cWeek.map { 100 - $0.usedPercent } ?? 100),
+            resetTime: gWeek?.resetTime,
+            claudeResetTime: cWeek?.resetTime
+        )
+    }
+
+    static func record(_ usage: AntigravityUsage) {
+        guard let snap = snapshot(from: usage) else { return }
+        var items = read()
+        if let last = items.last,
+           snap.at.timeIntervalSince(last.at) < 300,
+           last.geminiWeekUsed == snap.geminiWeekUsed,
+           last.gemini5hUsed == snap.gemini5hUsed,
+           last.claudeWeekUsed == snap.claudeWeekUsed {
+            return
+        }
+        items.append(snap)
+        let cutoff = snap.at.addingTimeInterval(-14 * 86_400)
+        items = items.filter { $0.at >= cutoff }
+        if items.count > 240 { items = Array(items.suffix(240)) }
+        write(items)
+    }
+}
+
+struct AntigravityQuotaMetrics {
+    var geminiWeekUsed: Int
+    var geminiWeekLeft: Int
+    var gemini5hUsed: Int
+    var gemini5hLeft: Int
+    var claudeWeekUsed: Int
+    var claudeWeekLeft: Int
+    var claude5hLeft: Int
+    var resetTime: Date
+    var claudeResetTime: Date?
+    var claudeElapsedDays: Double
+    var claudeElapsedPercent: Double
+    var claudeCurvePoints: [(Double, Double)]
+    var resetClockText: String
+    var remainingText: String
+    var elapsedDays: Double
+    var elapsedPercent: Double
+    var paceRatio: Double
+    var projectedAtReset: Double
+    var dailyBudget: Double
+    var statusLabel: String
+    var deltaText: String
+    var isEvening: Bool
+    var curvePoints: [(Double, Double)]
+    var barColor: NSColor
+    var projColor: NSColor
+    var pillBackground: NSColor
+    var pillForeground: NSColor
+    var tipBackground: NSColor
+    var tipBorder: NSColor
+    var tipForeground: NSColor
+
+    static func compute(from usage: AntigravityUsage, isEvening: Bool, now: Date = Date()) -> AntigravityQuotaMetrics? {
+        guard let current = AntigravityQuotaHistory.snapshot(from: usage),
+              let resetTime = current.resetTime else { return nil }
+        let cycle: TimeInterval = 7 * 86_400
+        let cycleStart = resetTime.addingTimeInterval(-cycle)
+        let elapsedSec = max(0, min(cycle, now.timeIntervalSince(cycleStart)))
+        let elapsedFrac = max(0.01, elapsedSec / cycle)
+        let elapsedPct = elapsedFrac * 100.0
+        let elapsedDays = elapsedSec / 86_400.0
+        let remainingSec = max(0, resetTime.timeIntervalSince(now))
+        let remainingDays = max(0.05, remainingSec / 86_400.0)
+        let remD = Int(remainingSec) / 86_400
+        let remH = (Int(remainingSec) % 86_400) / 3600
+
+        let gUsed = current.geminiWeekUsed
+        let gLeft = max(0, 100 - gUsed)
+        let deltaVsPace = gUsed - Int(elapsedPct.rounded())
+        let ratio = Double(gUsed) / elapsedPct
+        // Damped projection using a 2-day even-pace prior (28.57%) so early-cycle readings don't explode
+        let dampedRate = (Double(gUsed) + 28.57) / (elapsedDays + 2.0)
+        let proj = min(150.0, Double(gUsed) + remainingDays * dampedRate)
+        let dailyBudget = Double(gLeft) / remainingDays
+
+        // Claude & GPT's own 7-day cycle
+        let cReset = current.claudeResetTime
+        let cCycleStart = cReset?.addingTimeInterval(-cycle)
+        let cElapsedSec = cCycleStart.map { max(0, min(cycle, now.timeIntervalSince($0))) } ?? elapsedSec
+        let cElapsedDays = cElapsedSec / 86_400.0
+        let cElapsedPct = max(0.5, (cElapsedSec / cycle) * 100.0)
+
+        let statusLabel: String
+        let barColor: NSColor
+        var projColor: NSColor
+        let pillBg: NSColor
+        let pillFg: NSColor
+        let tipBg: NSColor
+        let tipBorder: NSColor
+        let tipFg: NSColor
+
+        if deltaVsPace < -12 {
+            statusLabel = "under pace"
+            barColor = NSColor(hex: 0x4DA3FF)
+            projColor = NSColor(hex: 0x4DA3FF)
+            pillBg = adaptiveColor(NSColor(hex: 0x1C7ED6).withAlphaComponent(0.13), NSColor(hex: 0x5AC8FA).withAlphaComponent(0.18))
+            pillFg = adaptiveColor(NSColor(hex: 0x1864AB), NSColor(hex: 0x5AC8FA))
+            tipBg = adaptiveColor(NSColor(hex: 0x1C7ED6).withAlphaComponent(0.10), NSColor(hex: 0x4DA3FF).withAlphaComponent(0.13))
+            tipBorder = adaptiveColor(NSColor(hex: 0x1C7ED6).withAlphaComponent(0.24), NSColor(hex: 0x4DA3FF).withAlphaComponent(0.30))
+            tipFg = adaptiveColor(NSColor(hex: 0x154E85), NSColor(hex: 0xC4E2FF))
+        } else if deltaVsPace > 12 {
+            statusLabel = "over pace"
+            barColor = NSColor(hex: 0xF08C00)
+            projColor = NSColor(hex: 0xF08C00)
+            pillBg = adaptiveColor(NSColor(hex: 0xF08C00).withAlphaComponent(0.14), NSColor(hex: 0xFFB340).withAlphaComponent(0.18))
+            pillFg = adaptiveColor(NSColor(hex: 0xB86500), NSColor(hex: 0xFFB340))
+            tipBg = adaptiveColor(NSColor(hex: 0xF08C00).withAlphaComponent(0.11), NSColor(hex: 0xF08C00).withAlphaComponent(0.14))
+            tipBorder = adaptiveColor(NSColor(hex: 0xF08C00).withAlphaComponent(0.28), NSColor(hex: 0xFFB340).withAlphaComponent(0.30))
+            tipFg = adaptiveColor(NSColor(hex: 0x8A4F00), NSColor(hex: 0xFFE0A3))
+        } else {
+            statusLabel = "on pace"
+            barColor = NSColor(hex: 0x30C24B)
+            projColor = proj > 105 ? NSColor(hex: 0xF08C00) : NSColor(hex: 0x30C24B)
+            pillBg = adaptiveColor(NSColor(hex: 0x2F9E44).withAlphaComponent(0.13), NSColor(hex: 0x30C24B).withAlphaComponent(0.18))
+            pillFg = adaptiveColor(NSColor(hex: 0x227834), NSColor(hex: 0x51CF66))
+            tipBg = proj > 105
+                ? adaptiveColor(NSColor(hex: 0xF08C00).withAlphaComponent(0.11), NSColor(hex: 0xF08C00).withAlphaComponent(0.14))
+                : adaptiveColor(NSColor(hex: 0x2F9E44).withAlphaComponent(0.10), NSColor(hex: 0x2F9E44).withAlphaComponent(0.13))
+            tipBorder = proj > 105
+                ? adaptiveColor(NSColor(hex: 0xF08C00).withAlphaComponent(0.28), NSColor(hex: 0xFFB340).withAlphaComponent(0.30))
+                : adaptiveColor(NSColor(hex: 0x2F9E44).withAlphaComponent(0.24), NSColor(hex: 0x30C24B).withAlphaComponent(0.28))
+            tipFg = proj > 105
+                ? adaptiveColor(NSColor(hex: 0x8A4F00), NSColor(hex: 0xFFE0A3))
+                : adaptiveColor(NSColor(hex: 0x1E5F2C), NSColor(hex: 0xC7F2CF))
+        }
+
+        // Compute cycle-safe delta & curves from persisted history (never cross a reset boundary)
+        let history = AntigravityQuotaHistory.read()
+        let sameGeminiCycle = history.filter { item in
+            guard let rt = item.resetTime else { return false }
+            return abs(rt.timeIntervalSince(resetTime)) < 60 && item.at >= cycleStart
+        }
+        let cal = Calendar.current
+        let startOfToday = cal.startOfDay(for: now)
+        let deltaText: String
+        if isEvening {
+            let ref = sameGeminiCycle.first { $0.at >= startOfToday } ?? sameGeminiCycle.last { $0.at < startOfToday }
+            if let ref {
+                let dg = max(0, gUsed - ref.geminiWeekUsed)
+                let dc = max(0, current.claudeWeekUsed - ref.claudeWeekUsed)
+                deltaText = "+\(dg)% G, +\(dc)% C today"
+            } else {
+                deltaText = "+\(gUsed)% this cycle"
+            }
+        } else {
+            let ref = sameGeminiCycle.last { $0.at < startOfToday }
+            if let ref {
+                let dg = max(0, gUsed - ref.geminiWeekUsed)
+                deltaText = "+\(dg)% overnight"
+            } else {
+                deltaText = "+\(gUsed)% this cycle"
+            }
+        }
+
+        var pts: [(Double, Double)] = [(0, 0)]
+        for item in sameGeminiCycle where item.at > cycleStart && item.at < now {
+            let d = max(0, min(7, item.at.timeIntervalSince(cycleStart) / 86_400.0))
+            pts.append((d, Double(item.geminiWeekUsed)))
+        }
+        pts.append((elapsedDays, Double(gUsed)))
+
+        var cPts: [(Double, Double)] = [(0, 0)]
+        if let cReset, let cCycleStart {
+            let sameClaudeCycle = history.filter { item in
+                guard let rt = item.claudeResetTime else { return false }
+                return abs(rt.timeIntervalSince(cReset)) < 60 && item.at >= cCycleStart
+            }
+            for item in sameClaudeCycle where item.at > cCycleStart && item.at < now {
+                let d = max(0, min(7, item.at.timeIntervalSince(cCycleStart) / 86_400.0))
+                cPts.append((d, Double(item.claudeWeekUsed)))
+            }
+        }
+        cPts.append((cElapsedDays, Double(current.claudeWeekUsed)))
+
+        let resetFmt = DateFormatter()
+        resetFmt.dateFormat = "EEE HH:mm"
+
+        return AntigravityQuotaMetrics(
+            geminiWeekUsed: gUsed,
+            geminiWeekLeft: gLeft,
+            gemini5hUsed: current.gemini5hUsed,
+            gemini5hLeft: max(0, 100 - current.gemini5hUsed),
+            claudeWeekUsed: current.claudeWeekUsed,
+            claudeWeekLeft: max(0, 100 - current.claudeWeekUsed),
+            claude5hLeft: current.claude5hLeft,
+            resetTime: resetTime,
+            claudeResetTime: cReset,
+            claudeElapsedDays: cElapsedDays,
+            claudeElapsedPercent: cElapsedPct,
+            claudeCurvePoints: cPts,
+            resetClockText: resetFmt.string(from: resetTime),
+            remainingText: "\(remD)d \(remH)h",
+            elapsedDays: elapsedDays,
+            elapsedPercent: elapsedPct,
+            paceRatio: ratio,
+            projectedAtReset: proj,
+            dailyBudget: dailyBudget,
+            statusLabel: statusLabel,
+            deltaText: deltaText,
+            isEvening: isEvening,
+            curvePoints: pts,
+            barColor: barColor,
+            projColor: projColor,
+            pillBackground: pillBg,
+            pillForeground: pillFg,
+            tipBackground: tipBg,
+            tipBorder: tipBorder,
+            tipForeground: tipFg
+        )
     }
 }
 
@@ -9442,7 +9995,8 @@ final class NotePanel: NSPanel {
         }
         refreshAutomationSources()
         presentUnderHer(briefContent(kind: kind, chats: chats, log: dayLog, now: now, offer: resetOffer, kiro: kiroBriefData(now: now),
-                                     antigravity: antigravityBriefData(now: now), automations: visibleAutomations(now: now), hiddenCount: hiddenAutomations.count), live: kind)
+                                     antigravity: antigravityBriefData(now: now), antigravityQuota: antigravityUsage ?? AntigravityUsage.read(),
+                                     automations: visibleAutomations(now: now), hiddenCount: hiddenAutomations.count), live: kind)
         mochiLog("brief: \(kind) shown")
     }
 
@@ -9606,6 +10160,12 @@ final class NotePanel: NSPanel {
             self.fillChatList()
             self.showList()
         }
+        brief.onToggleQuota = { [weak self] in
+            guard let self else { return }
+            let cur = UserDefaults.standard.object(forKey: "mochi.briefQuotaExpanded") as? Bool ?? true
+            UserDefaults.standard.set(!cur, forKey: "mochi.briefQuotaExpanded")
+            self.refreshBrief()
+        }
         brief.undoKeys = automationUndoKeys
         brief.confirmKey = automationConfirmKey
         briefPanel.contentView = makeGlass(size: NSSize(width: BriefView.width, height: height), content: brief, radius: 20)
@@ -9658,7 +10218,8 @@ final class NotePanel: NSPanel {
         guard let kind = briefLiveKind, briefPanel.isVisible, let brief = currentBrief else { return }
         refreshAutomationSources()
         brief.content = briefContent(kind: kind, chats: chats, log: dayLog, now: Date(), offer: resetOffer, kiro: kiroBriefData(),
-                                     antigravity: antigravityBriefData(), automations: visibleAutomations(), hiddenCount: hiddenAutomations.count)
+                                     antigravity: antigravityBriefData(), antigravityQuota: antigravityUsage ?? AntigravityUsage.read(),
+                                     automations: visibleAutomations(), hiddenCount: hiddenAutomations.count)
         let height = brief.fittingHeight()
         if height != briefPanel.frame.height {
             brief.frame = NSRect(x: 0, y: 0, width: BriefView.width, height: height)
