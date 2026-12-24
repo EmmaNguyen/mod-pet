@@ -3266,8 +3266,11 @@ final class BriefView: NSView {
 
         // Cycle elapsed micro caption
         let capFont = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular)
-        drawLine(String(format: "Cycle %.1f%% elapsed", m.elapsedPercent), capFont, .tertiaryLabelColor, x: pad + cp, y: cy - 1, width: cw * 0.55, draw: draw)
-        drawLine(m.resetClockText, capFont, .tertiaryLabelColor, x: pad + cp + cw * 0.55, y: cy - 1, width: cw * 0.45, align: .right, draw: draw)
+        let capText = m.elapsedDays < 0.5
+            ? String(format: "Renewed · %.1f%% elapsed", m.elapsedPercent)
+            : String(format: "Cycle %.1f%% elapsed", m.elapsedPercent)
+        drawLine(capText, capFont, .tertiaryLabelColor, x: pad + cp, y: cy - 1, width: cw * 0.58, draw: draw)
+        drawLine(m.resetClockText, capFont, .tertiaryLabelColor, x: pad + cp + cw * 0.58, y: cy - 1, width: cw * 0.42, align: .right, draw: draw)
         cy += 14
 
         // Mini 7-day pacing graph (Expanded only)
@@ -6154,10 +6157,13 @@ struct AntigravityQuotaMetrics {
         let gUsed = current.geminiWeekUsed
         let gLeft = max(0, 100 - gUsed)
         let deltaVsPace = gUsed - Int(elapsedPct.rounded())
-        let ratio = Double(gUsed) / elapsedPct
-        // Damped projection using a 2-day even-pace prior (28.57%) so early-cycle readings don't explode
-        let dampedRate = (Double(gUsed) + 28.57) / (elapsedDays + 2.0)
-        let proj = min(150.0, Double(gUsed) + remainingDays * dampedRate)
+        let evenDailyRate = 100.0 / 7.0
+        // Damped empirical rate (2-day even-pace prior) blended with even pace over the first 2 days after cycle renewal
+        let empiricalRate = (Double(gUsed) + 2.0 * evenDailyRate) / (elapsedDays + 2.0)
+        let confidence = min(1.0, elapsedDays / 2.0)
+        let projRate = evenDailyRate * (1.0 - confidence) + empiricalRate * confidence
+        let proj = min(150.0, Double(gUsed) + remainingDays * projRate)
+        let ratio = elapsedDays < 1.0 ? (projRate / evenDailyRate) : (Double(gUsed) / elapsedPct)
         let dailyBudget = Double(gLeft) / remainingDays
 
         // Claude & GPT's own 7-day cycle
@@ -6197,16 +6203,16 @@ struct AntigravityQuotaMetrics {
         } else {
             statusLabel = "on pace"
             barColor = NSColor(hex: 0x30C24B)
-            projColor = proj > 105 ? NSColor(hex: 0xF08C00) : NSColor(hex: 0x30C24B)
+            projColor = proj > 112 ? NSColor(hex: 0xF08C00) : NSColor(hex: 0x30C24B)
             pillBg = adaptiveColor(NSColor(hex: 0x2F9E44).withAlphaComponent(0.13), NSColor(hex: 0x30C24B).withAlphaComponent(0.18))
             pillFg = adaptiveColor(NSColor(hex: 0x227834), NSColor(hex: 0x51CF66))
-            tipBg = proj > 105
+            tipBg = proj > 112
                 ? adaptiveColor(NSColor(hex: 0xF08C00).withAlphaComponent(0.11), NSColor(hex: 0xF08C00).withAlphaComponent(0.14))
                 : adaptiveColor(NSColor(hex: 0x2F9E44).withAlphaComponent(0.10), NSColor(hex: 0x2F9E44).withAlphaComponent(0.13))
-            tipBorder = proj > 105
+            tipBorder = proj > 112
                 ? adaptiveColor(NSColor(hex: 0xF08C00).withAlphaComponent(0.28), NSColor(hex: 0xFFB340).withAlphaComponent(0.30))
                 : adaptiveColor(NSColor(hex: 0x2F9E44).withAlphaComponent(0.24), NSColor(hex: 0x30C24B).withAlphaComponent(0.28))
-            tipFg = proj > 105
+            tipFg = proj > 112
                 ? adaptiveColor(NSColor(hex: 0x8A4F00), NSColor(hex: 0xFFE0A3))
                 : adaptiveColor(NSColor(hex: 0x1E5F2C), NSColor(hex: 0xC7F2CF))
         }
