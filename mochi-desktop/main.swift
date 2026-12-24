@@ -3365,7 +3365,17 @@ final class BriefView: NSView {
         NSColor(hex: 0x30C24B).withAlphaComponent(0.48).setStroke()
         basePath.stroke()
 
-        // Claude & GPT cumulative curve on its own Day 0..7 cycle
+        // Subtle vertical "Now" line so every curve visibly ends at the exact same current time
+        let nowX = sx(m.elapsedDays), nowY = sy(Double(m.geminiWeekUsed))
+        let nowLine = NSBezierPath()
+        nowLine.move(to: NSPoint(x: nowX, y: sy(0)))
+        nowLine.line(to: NSPoint(x: nowX, y: sy(105)))
+        nowLine.lineWidth = 0.8
+        nowLine.setLineDash([2, 2], count: 2, phase: 0)
+        adaptiveColor(NSColor.black.withAlphaComponent(0.18), NSColor.white.withAlphaComponent(0.22)).setStroke()
+        nowLine.stroke()
+
+        // Claude & GPT cumulative curve on the SAME real calendar timeline (ends at nowX!)
         let cPts = m.claudeCurvePoints
         if cPts.count >= 2 && m.claudeWeekUsed > 0 {
             let cLine = NSBezierPath()
@@ -3376,10 +3386,24 @@ final class BriefView: NSView {
             cLine.lineCapStyle = .round
             NSColor(hex: 0xA78BFA).setStroke()
             cLine.stroke()
-            let cNowX = sx(m.claudeElapsedDays), cNowY = sy(Double(m.claudeWeekUsed))
-            let cDot = NSBezierPath(ovalIn: NSRect(x: cNowX - 3, y: cNowY - 3, width: 6, height: 6))
+            let cNowY = sy(Double(m.claudeWeekUsed))
+            let cDot = NSBezierPath(ovalIn: NSRect(x: nowX - 3, y: cNowY - 3, width: 6, height: 6))
             NSColor(hex: 0xA78BFA).setFill()
             cDot.fill()
+            // Subtle purple tick where Claude/GPT resets on this timeline
+            if let cReset = m.claudeResetTime {
+                let start = m.resetTime.addingTimeInterval(-7 * 86_400)
+                let cResetDay = cReset.timeIntervalSince(start) / 86_400.0
+                if cResetDay > 0.1 && cResetDay < 6.95 {
+                    let rx = sx(cResetDay)
+                    let tick = NSBezierPath()
+                    tick.move(to: NSPoint(x: rx, y: sy(0)))
+                    tick.line(to: NSPoint(x: rx, y: sy(10)))
+                    tick.lineWidth = 1.2
+                    NSColor(hex: 0xA78BFA).withAlphaComponent(0.7).setStroke()
+                    tick.stroke()
+                }
+            }
         }
 
         // Actual cumulative points (Gemini)
@@ -3403,7 +3427,6 @@ final class BriefView: NSView {
         }
 
         // Dashed damped projection to reset
-        let nowX = sx(m.elapsedDays), nowY = sy(Double(m.geminiWeekUsed))
         let projYVal = min(108.0, m.projectedAtReset)
         let projPath = NSBezierPath()
         projPath.move(to: NSPoint(x: nowX, y: nowY))
@@ -3429,10 +3452,13 @@ final class BriefView: NSView {
         dot.lineWidth = 1.5
         dot.stroke()
 
-        // Normalized 7-day cycle ticks along X axis (so both pools align on Day 0..7)
+        // Real calendar weekday ticks along X axis
+        let dayFmt = DateFormatter()
+        dayFmt.dateFormat = "EEE d"
+        let start = m.resetTime.addingTimeInterval(-7 * 86_400)
         let dayAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 9, weight: .regular), .foregroundColor: NSColor.tertiaryLabelColor]
-        for (day, text) in [(0.0, "Day 0"), (2.0, "Day 2"), (4.0, "Day 4"), (7.0, "Day 7")] {
-            let lbl = text as NSString
+        for day in [0.0, 2.0, 4.0, 7.0] {
+            let lbl = dayFmt.string(from: start.addingTimeInterval(day * 86_400)) as NSString
             let sz = lbl.size(withAttributes: dayAttrs)
             let tx: CGFloat
             if day == 0 { tx = sx(day) }
@@ -6220,18 +6246,29 @@ struct AntigravityQuotaMetrics {
         }
         pts.append((elapsedDays, Double(gUsed)))
 
-        var cPts: [(Double, Double)] = [(0, 0)]
+        // Both curves plotted on the SAME real calendar timeline [cycleStart ... resetTime], ending at the same `elapsedDays` ("Now")
+        var cPts: [(Double, Double)] = []
         if let cReset, let cCycleStart {
             let sameClaudeCycle = history.filter { item in
                 guard let rt = item.claudeResetTime else { return false }
                 return abs(rt.timeIntervalSince(cReset)) < 60 && item.at >= cCycleStart
             }
-            for item in sameClaudeCycle where item.at > cCycleStart && item.at < now {
-                let d = max(0, min(7, item.at.timeIntervalSince(cCycleStart) / 86_400.0))
+            if cCycleStart <= cycleStart {
+                // Claude's cycle started before Gemini's: enter at the left edge (day 0) with its reading at cycleStart
+                let atStart = sameClaudeCycle.last { $0.at <= cycleStart }?.claudeWeekUsed
+                    ?? sameClaudeCycle.first?.claudeWeekUsed
+                    ?? current.claudeWeekUsed
+                cPts.append((0, Double(atStart)))
+            } else {
+                let startDay = max(0, min(7, cCycleStart.timeIntervalSince(cycleStart) / 86_400.0))
+                cPts.append((startDay, 0))
+            }
+            for item in sameClaudeCycle where item.at > cycleStart && item.at < now {
+                let d = max(0, min(7, item.at.timeIntervalSince(cycleStart) / 86_400.0))
                 cPts.append((d, Double(item.claudeWeekUsed)))
             }
+            cPts.append((elapsedDays, Double(current.claudeWeekUsed)))
         }
-        cPts.append((cElapsedDays, Double(current.claudeWeekUsed)))
 
         let resetFmt = DateFormatter()
         resetFmt.dateFormat = "EEE HH:mm"
