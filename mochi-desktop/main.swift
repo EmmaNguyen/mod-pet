@@ -3232,7 +3232,7 @@ final class BriefView: NSView {
         // Three compact progress bars
         let trackColor = adaptiveColor(NSColor.black.withAlphaComponent(0.11), NSColor.white.withAlphaComponent(0.14))
         let tickColor = adaptiveColor(NSColor(hex: 0x1D1D1F), NSColor.white.withAlphaComponent(0.92))
-        let claudeColor = NSColor(hex: 0xE07A5F)
+        let claudeColor = NSColor(hex: 0xA78BFA)
 
         func drawBarRow(label: String, bold: Bool, used: Int, rightSub: String, color: NSColor, tickPct: Double?) {
             let lFont = NSFont.systemFont(ofSize: 11, weight: bold ? .semibold : .medium)
@@ -3335,11 +3335,30 @@ final class BriefView: NSView {
         let padL: CGFloat = 24, padR: CGFloat = 6, padT: CGFloat = 6, padB: CGFloat = 15
         let cw = rect.width - padL - padR
         let ch = rect.height - padT - padB
-        let maxY: CGFloat = 110
+        let maxY: CGFloat = 115
         let sx: (Double) -> CGFloat = { day in rect.minX + padL + CGFloat(min(7, max(0, day)) / 7.0) * cw }
         let sy: (Double) -> CGFloat = { pct in rect.minY + padT + ch - (CGFloat(min(Double(maxY), max(0, pct))) / maxY) * ch }
 
+        // Build a monotonic horizontal-then-vertical step path (suppresses 1% API jitter)
+        func stepPath(from raw: [(Double, Double)], monotonic: Bool = true) -> NSBezierPath {
+            let p = NSBezierPath()
+            guard let first = raw.first else { return p }
+            var curY = first.1
+            p.move(to: NSPoint(x: sx(first.0), y: sy(curY)))
+            for pt in raw.dropFirst() {
+                let nextY = monotonic ? max(curY, pt.1) : pt.1
+                let nx = sx(pt.0)
+                p.line(to: NSPoint(x: nx, y: sy(curY)))
+                if nextY != curY {
+                    p.line(to: NSPoint(x: nx, y: sy(nextY)))
+                    curY = nextY
+                }
+            }
+            return p
+        }
+
         let gridColor = adaptiveColor(NSColor.black.withAlphaComponent(0.07), NSColor.white.withAlphaComponent(0.09))
+        let vGridColor = adaptiveColor(NSColor.black.withAlphaComponent(0.045), NSColor.white.withAlphaComponent(0.055))
         let labelAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .regular), .foregroundColor: NSColor.tertiaryLabelColor]
         for v in [0.0, 50.0, 100.0] {
             let gy = sy(v)
@@ -3348,6 +3367,11 @@ final class BriefView: NSView {
             let s = "\(Int(v))" as NSString
             let sz = s.size(withAttributes: labelAttrs)
             s.draw(at: NSPoint(x: rect.minX + padL - sz.width - 4, y: gy - sz.height / 2), withAttributes: labelAttrs)
+        }
+        // Subtle daily vertical gridlines (Day 1..6)
+        vGridColor.setFill()
+        for day in 1...6 {
+            NSRect(x: sx(Double(day)), y: sy(108), width: 0.5, height: sy(0) - sy(108)).fill()
         }
 
         // Shaded ±12% on-pace corridor
@@ -3372,20 +3396,18 @@ final class BriefView: NSView {
         let nowX = sx(m.elapsedDays), nowY = sy(Double(m.geminiWeekUsed))
         let nowLine = NSBezierPath()
         nowLine.move(to: NSPoint(x: nowX, y: sy(0)))
-        nowLine.line(to: NSPoint(x: nowX, y: sy(105)))
+        nowLine.line(to: NSPoint(x: nowX, y: sy(108)))
         nowLine.lineWidth = 0.8
         nowLine.setLineDash([2, 2], count: 2, phase: 0)
-        adaptiveColor(NSColor.black.withAlphaComponent(0.18), NSColor.white.withAlphaComponent(0.22)).setStroke()
+        adaptiveColor(NSColor.black.withAlphaComponent(0.18), NSColor.white.withAlphaComponent(0.24)).setStroke()
         nowLine.stroke()
 
-        // Claude & GPT cumulative curve on the SAME real calendar timeline (ends at nowX!)
+        // Claude & GPT monotonic step curve on the SAME real calendar timeline (ends at nowX)
         let cPts = m.claudeCurvePoints
         if cPts.count >= 2 && m.claudeWeekUsed > 0 {
-            let cLine = NSBezierPath()
-            cLine.move(to: NSPoint(x: sx(cPts[0].0), y: sy(cPts[0].1)))
-            for p in cPts.dropFirst() { cLine.line(to: NSPoint(x: sx(p.0), y: sy(p.1))) }
-            cLine.lineWidth = 1.6
-            cLine.lineJoinStyle = .round
+            let cLine = stepPath(from: cPts, monotonic: true)
+            cLine.lineWidth = 1.7
+            cLine.lineJoinStyle = .miter
             cLine.lineCapStyle = .round
             NSColor(hex: 0xA78BFA).setStroke()
             cLine.stroke()
@@ -3402,48 +3424,63 @@ final class BriefView: NSView {
                     let tick = NSBezierPath()
                     tick.move(to: NSPoint(x: rx, y: sy(0)))
                     tick.line(to: NSPoint(x: rx, y: sy(10)))
-                    tick.lineWidth = 1.2
-                    NSColor(hex: 0xA78BFA).withAlphaComponent(0.7).setStroke()
+                    tick.lineWidth = 1.4
+                    NSColor(hex: 0xA78BFA).withAlphaComponent(0.8).setStroke()
                     tick.stroke()
                 }
             }
         }
 
-        // Actual cumulative points (Gemini)
+        // Actual monotonic step area + line (Gemini)
         let pts = m.curvePoints
         if pts.count >= 2 {
-            let linePath = NSBezierPath()
-            linePath.move(to: NSPoint(x: sx(pts[0].0), y: sy(pts[0].1)))
-            for p in pts.dropFirst() { linePath.line(to: NSPoint(x: sx(p.0), y: sy(p.1))) }
+            let linePath = stepPath(from: pts, monotonic: true)
             let areaPath = linePath.copy() as! NSBezierPath
             areaPath.line(to: NSPoint(x: sx(pts.last!.0), y: sy(0)))
             areaPath.line(to: NSPoint(x: sx(pts[0].0), y: sy(0)))
             areaPath.close()
-            NSColor(hex: 0x4DA3FF).withAlphaComponent(0.16).setFill()
+            NSColor(hex: 0x4DA3FF).withAlphaComponent(0.18).setFill()
             areaPath.fill()
 
-            linePath.lineWidth = 1.8
-            linePath.lineJoinStyle = .round
+            linePath.lineWidth = 1.9
+            linePath.lineJoinStyle = .miter
             linePath.lineCapStyle = .round
             NSColor(hex: 0x4DA3FF).setStroke()
             linePath.stroke()
         }
 
-        // Dashed damped projection to reset
-        let projYVal = min(108.0, m.projectedAtReset)
+        // Dashed daily-stepped projection staircase from Now to reset
+        let projYVal = min(112.0, m.projectedAtReset)
+        let remDays = max(0.001, 7.0 - m.elapsedDays)
+        let dailyStepRate = (projYVal - Double(m.geminiWeekUsed)) / remDays
         let projPath = NSBezierPath()
-        projPath.move(to: NSPoint(x: nowX, y: nowY))
-        projPath.line(to: NSPoint(x: sx(7), y: sy(projYVal)))
-        projPath.lineWidth = 1.4
-        projPath.setLineDash([4, 3], count: 2, phase: 0)
+        var curDay = m.elapsedDays
+        var curVal = Double(m.geminiWeekUsed)
+        projPath.move(to: NSPoint(x: sx(curDay), y: sy(curVal)))
+        let nextWhole = min(7, Int(floor(curDay)) + 1)
+        if nextWhole <= 7 {
+            for day in nextWhole...7 {
+                let d = Double(day)
+                projPath.line(to: NSPoint(x: sx(d), y: sy(curVal)))
+                let nextVal = min(112.0, Double(m.geminiWeekUsed) + (d - m.elapsedDays) * dailyStepRate)
+                projPath.line(to: NSPoint(x: sx(d), y: sy(nextVal)))
+                curDay = d
+                curVal = nextVal
+            }
+        } else {
+            projPath.line(to: NSPoint(x: sx(7), y: sy(projYVal)))
+        }
+        projPath.lineWidth = 1.35
+        projPath.setLineDash([3, 2.5], count: 2, phase: 0)
+        projPath.lineJoinStyle = .miter
         m.projColor.setStroke()
         projPath.stroke()
 
-        // Projected % label
+        // Projected % label tucked cleanly below the final step
         let projLabel = "~\(Int(m.projectedAtReset.rounded()))%" as NSString
         let projAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .semibold), .foregroundColor: m.projColor]
         let psz = projLabel.size(withAttributes: projAttrs)
-        projLabel.draw(at: NSPoint(x: sx(7) - psz.width - 1, y: max(rect.minY, sy(projYVal) - psz.height - 2)), withAttributes: projAttrs)
+        projLabel.draw(at: NSPoint(x: sx(7) - psz.width - 4, y: min(sy(0) - psz.height - 2, sy(projYVal) + 8)), withAttributes: projAttrs)
 
         // "Now" dot with ring
         let ringColor = adaptiveColor(.white, NSColor(hex: 0x2A2B30))
