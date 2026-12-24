@@ -3449,38 +3449,45 @@ final class BriefView: NSView {
             linePath.stroke()
         }
 
-        // Dashed daily-stepped projection staircase from Now to reset
+        // Dashed daily step-function projection: flat plateau for each day, stepping equally at Day 1..6 so Day 7 sits flat at projected %
         let projYVal = min(112.0, m.projectedAtReset)
-        let remDays = max(0.001, 7.0 - m.elapsedDays)
-        let dailyStepRate = (projYVal - Double(m.geminiWeekUsed)) / remDays
+        let curVal = Double(m.geminiWeekUsed)
+        let curFloor = min(6, max(0, Int(floor(m.elapsedDays))))
+        let stepsRemaining = 6 - curFloor // jumps at Day (curFloor+1)...6, ending flat across [6, 7]
+        let perDayStep = stepsRemaining > 0 ? (projYVal - curVal) / Double(stepsRemaining) : 0
         let projPath = NSBezierPath()
-        var curDay = m.elapsedDays
-        var curVal = Double(m.geminiWeekUsed)
-        projPath.move(to: NSPoint(x: sx(curDay), y: sy(curVal)))
-        let nextWhole = min(7, Int(floor(curDay)) + 1)
-        if nextWhole <= 7 {
-            for day in nextWhole...7 {
-                let d = Double(day)
-                projPath.line(to: NSPoint(x: sx(d), y: sy(curVal)))
-                let nextVal = min(112.0, Double(m.geminiWeekUsed) + (d - m.elapsedDays) * dailyStepRate)
-                projPath.line(to: NSPoint(x: sx(d), y: sy(nextVal)))
-                curDay = d
-                curVal = nextVal
+        projPath.move(to: NSPoint(x: nowX, y: sy(curVal)))
+        if stepsRemaining > 0 {
+            var level = curVal
+            for k in 1...stepsRemaining {
+                let d = Double(curFloor + k)
+                let nextLevel = min(112.0, curVal + Double(k) * perDayStep)
+                projPath.line(to: NSPoint(x: sx(d), y: sy(level)))
+                projPath.line(to: NSPoint(x: sx(d), y: sy(nextLevel)))
+                level = nextLevel
             }
+            // Final flat plateau across the last day [6, 7] at projected %
+            projPath.line(to: NSPoint(x: sx(7), y: sy(level)))
         } else {
+            // Already on the final day: draw flat to reset at projected %
             projPath.line(to: NSPoint(x: sx(7), y: sy(projYVal)))
         }
-        projPath.lineWidth = 1.35
+        projPath.lineWidth = 1.4
         projPath.setLineDash([3, 2.5], count: 2, phase: 0)
         projPath.lineJoinStyle = .miter
         m.projColor.setStroke()
         projPath.stroke()
 
-        // Projected % label tucked cleanly below the final step
+        // Small endpoint dot on Day 7 plateau
+        let endDot = NSBezierPath(ovalIn: NSRect(x: sx(7) - 2.25, y: sy(projYVal) - 2.25, width: 4.5, height: 4.5))
+        m.projColor.setFill()
+        endDot.fill()
+
+        // Projected % label tucked cleanly below the final day plateau
         let projLabel = "~\(Int(m.projectedAtReset.rounded()))%" as NSString
         let projAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .semibold), .foregroundColor: m.projColor]
         let psz = projLabel.size(withAttributes: projAttrs)
-        projLabel.draw(at: NSPoint(x: sx(7) - psz.width - 4, y: min(sy(0) - psz.height - 2, sy(projYVal) + 8)), withAttributes: projAttrs)
+        projLabel.draw(at: NSPoint(x: sx(7) - psz.width - 4, y: min(sy(0) - psz.height - 2, sy(projYVal) + 4)), withAttributes: projAttrs)
 
         // "Now" dot with ring
         let ringColor = adaptiveColor(.white, NSColor(hex: 0x2A2B30))
