@@ -6017,6 +6017,11 @@ struct AntigravityGroup: Equatable, Codable {
     var buckets: [AntigravityBucket]
 
     var usedPercent: Int { buckets.map(\.usedPercent).max() ?? 0 }
+
+    /// Weekly bucket used percent (falls back to peak if no weekly bucket is present)
+    var weeklyUsedPercent: Int {
+        buckets.first { $0.window.lowercased() == "weekly" }?.usedPercent ?? usedPercent
+    }
 }
 
 enum DailyPace { case over, onPace, under }
@@ -6039,8 +6044,8 @@ struct AntigravityUsage: Equatable, Codable {
 
     var allBuckets: [AntigravityBucket] { groups.flatMap(\.buckets) }
 
-    /// Peak used percent for each model group (e.g. [Gemini, Claude & GPT])
-    var groupUsedPercents: [Int] { groups.map(\.usedPercent) }
+    /// Weekly used percent for each model group (e.g. [Gemini, Claude & GPT])
+    var groupUsedPercents: [Int] { groups.map(\.weeklyUsedPercent) }
 
     /// Stress / color level: lowest-used group peak, so Mochi stays green while at least one pool is available
     var usedPercent: Int { groupUsedPercents.min() ?? 0 }
