@@ -3317,11 +3317,11 @@ final class BriefView: NSView {
         if m.isEvening {
             out.append(NSAttributedString(string: "Tomorrow's cap: ", attributes: baseAttrs))
             out.append(NSAttributedString(string: String(format: "%.1f%%/day", m.dailyBudget), attributes: boldAttrs))
-            out.append(NSAttributedString(string: " (proj. \(Int(m.projectedAtReset.rounded()))% at reset).", attributes: baseAttrs))
+            out.append(NSAttributedString(string: " (proj. \(Int(m.projectedAtReset.rounded()))% at reset, off Sat PM–Sun AM).", attributes: baseAttrs))
         } else {
             out.append(NSAttributedString(string: "Safe cap: ", attributes: baseAttrs))
-            out.append(NSAttributedString(string: String(format: "%.1f%%/day", m.dailyBudget), attributes: boldAttrs))
-            out.append(NSAttributedString(string: " on Gemini.", attributes: baseAttrs))
+            out.append(NSAttributedString(string: String(format: "%.1f%%/active day", m.dailyBudget), attributes: boldAttrs))
+            out.append(NSAttributedString(string: " (off Sat PM–Sun AM).", attributes: baseAttrs))
         }
         if m.claudeWeekLeft >= 20 {
             out.append(NSAttributedString(string: " Route tests & reviews to Claude/GPT (", attributes: baseAttrs))
@@ -3374,19 +3374,35 @@ final class BriefView: NSView {
             NSRect(x: sx(Double(day)), y: sy(108), width: 0.5, height: sy(0) - sy(108)).fill()
         }
 
-        // Shaded ±12% on-pace corridor
+        // Subtle shaded off-day band (Saturday 12:00 → Sunday 12:00)
+        let offBandFill = adaptiveColor(NSColor.black.withAlphaComponent(0.055), NSColor.white.withAlphaComponent(0.06))
+        let offLabelAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 8, weight: .medium), .foregroundColor: NSColor.tertiaryLabelColor]
+        for (os, oe) in m.offWindowDays where oe > os {
+            let ox = sx(os)
+            let ow = sx(oe) - ox
+            offBandFill.setFill()
+            NSRect(x: ox, y: sy(108), width: ow, height: sy(0) - sy(108)).fill()
+            if ow >= 18 {
+                let lbl = "Off" as NSString
+                let sz = lbl.size(withAttributes: offLabelAttrs)
+                lbl.draw(at: NSPoint(x: ox + (ow - sz.width) / 2, y: sy(106)), withAttributes: offLabelAttrs)
+            }
+        }
+
+        // Shaded ±12% on-pace corridor (pauses flat across the off-day window)
+        let targetPts: [(Double, Double)] = m.targetCurvePoints
         let band = NSBezierPath()
-        let bandCoords: [(Double, Double)] = [(0, 12), (6.16, 100), (7, 100), (7, 88), (0.84, 0), (0, 0)]
-        band.move(to: NSPoint(x: sx(bandCoords[0].0), y: sy(bandCoords[0].1)))
-        for p in bandCoords.dropFirst() { band.line(to: NSPoint(x: sx(p.0), y: sy(p.1))) }
+        band.move(to: NSPoint(x: sx(targetPts[0].0), y: sy(min(100, targetPts[0].1 + 12))))
+        for p in targetPts.dropFirst() { band.line(to: NSPoint(x: sx(p.0), y: sy(min(100, p.1 + 12)))) }
+        for p in targetPts.reversed() { band.line(to: NSPoint(x: sx(p.0), y: sy(max(0, p.1 - 12)))) }
         band.close()
         NSColor(hex: 0x30C24B).withAlphaComponent(0.11).setFill()
         band.fill()
 
-        // Dotted even-pace baseline (14.3%/day)
+        // Dotted even-pace baseline (flat during Sat PM–Sun AM off window)
         let basePath = NSBezierPath()
-        basePath.move(to: NSPoint(x: sx(0), y: sy(0)))
-        basePath.line(to: NSPoint(x: sx(7), y: sy(100)))
+        basePath.move(to: NSPoint(x: sx(targetPts[0].0), y: sy(targetPts[0].1)))
+        for p in targetPts.dropFirst() { basePath.line(to: NSPoint(x: sx(p.0), y: sy(p.1))) }
         basePath.lineWidth = 1.1
         basePath.setLineDash([2.5, 3], count: 2, phase: 0)
         NSColor(hex: 0x30C24B).withAlphaComponent(0.48).setStroke()
@@ -3449,27 +3465,31 @@ final class BriefView: NSView {
             linePath.stroke()
         }
 
-        // Dashed daily step-function projection: flat plateau for each day, stepping equally at Day 1..6 so Day 7 sits flat at projected %
+        // Dashed daily step-function projection weighted by active (non-off) time per day,
+        // stepping at Day (curFloor+1)..6 so Day 7 sits flat at projected %
         let projYVal = min(112.0, m.projectedAtReset)
         let curVal = Double(m.geminiWeekUsed)
         let curFloor = min(6, max(0, Int(floor(m.elapsedDays))))
-        let stepsRemaining = 6 - curFloor // jumps at Day (curFloor+1)...6, ending flat across [6, 7]
-        let perDayStep = stepsRemaining > 0 ? (projYVal - curVal) / Double(stepsRemaining) : 0
+        let stepsRemaining = 6 - curFloor
         let projPath = NSBezierPath()
         projPath.move(to: NSPoint(x: nowX, y: sy(curVal)))
         if stepsRemaining > 0 {
+            let weights: [Double] = (1...stepsRemaining).map { k in
+                let idx = curFloor + k
+                return idx < m.dailyActiveFractions.count ? m.dailyActiveFractions[idx] : 1.0
+            }
+            let totalWeight = max(0.001, weights.reduce(0, +))
+            let totalRise = projYVal - curVal
             var level = curVal
             for k in 1...stepsRemaining {
                 let d = Double(curFloor + k)
-                let nextLevel = min(112.0, curVal + Double(k) * perDayStep)
+                let nextLevel = min(112.0, level + totalRise * (weights[k - 1] / totalWeight))
                 projPath.line(to: NSPoint(x: sx(d), y: sy(level)))
                 projPath.line(to: NSPoint(x: sx(d), y: sy(nextLevel)))
                 level = nextLevel
             }
-            // Final flat plateau across the last day [6, 7] at projected %
             projPath.line(to: NSPoint(x: sx(7), y: sy(level)))
         } else {
-            // Already on the final day: draw flat to reset at projected %
             projPath.line(to: NSPoint(x: sx(7), y: sy(projYVal)))
         }
         projPath.lineWidth = 1.4
@@ -6181,6 +6201,9 @@ struct AntigravityQuotaMetrics {
     var deltaText: String
     var isEvening: Bool
     var curvePoints: [(Double, Double)]
+    var offWindowDays: [(Double, Double)]
+    var targetCurvePoints: [(Double, Double)]
+    var dailyActiveFractions: [Double]
     var barColor: NSColor
     var projColor: NSColor
     var pillBackground: NSColor
@@ -6189,38 +6212,95 @@ struct AntigravityQuotaMetrics {
     var tipBorder: NSColor
     var tipForeground: NSColor
 
+    /// Recurring weekly off-window: Saturday 12:00 PM through Sunday 12:00 PM local time (24h = 1.0 off day)
+    static func offWindowIntervals(within start: Date, to end: Date, calendar cal: Calendar = .current) -> [(Date, Date)] {
+        guard end > start else { return [] }
+        var out: [(Date, Date)] = []
+        var day = cal.startOfDay(for: start)
+        while day < end {
+            if cal.component(.weekday, from: day) == 7 { // Saturday
+                if let offStart = cal.date(byAdding: .hour, value: 12, to: day),
+                   let offEnd = cal.date(byAdding: .hour, value: 36, to: day) {
+                    let s = max(start, offStart)
+                    let e = min(end, offEnd)
+                    if e > s { out.append((s, e)) }
+                }
+            }
+            guard let next = cal.date(byAdding: .day, value: 1, to: day) else { break }
+            day = next
+        }
+        return out
+    }
+
+    /// Active (working) days between `start` and `end`, subtracting any overlap with the Sat 12:00 → Sun 12:00 off window
+    static func activeDays(from start: Date, to end: Date, calendar cal: Calendar = .current) -> Double {
+        guard end > start else { return 0 }
+        let total = end.timeIntervalSince(start)
+        let off = offWindowIntervals(within: start, to: end, calendar: cal).reduce(0.0) { $0 + $1.1.timeIntervalSince($1.0) }
+        return max(0, (total - off) / 86_400.0)
+    }
+
     static func compute(from usage: AntigravityUsage, isEvening: Bool, now: Date = Date()) -> AntigravityQuotaMetrics? {
         guard let current = AntigravityQuotaHistory.snapshot(from: usage),
               let resetTime = current.resetTime else { return nil }
+        let cal = Calendar.current
         let cycle: TimeInterval = 7 * 86_400
         let cycleStart = resetTime.addingTimeInterval(-cycle)
         let elapsedSec = max(0, min(cycle, now.timeIntervalSince(cycleStart)))
-        let elapsedFrac = max(0.01, elapsedSec / cycle)
-        let elapsedPct = elapsedFrac * 100.0
         let elapsedDays = elapsedSec / 86_400.0
         let remainingSec = max(0, resetTime.timeIntervalSince(now))
-        let remainingDays = max(0.05, remainingSec / 86_400.0)
         let remD = Int(remainingSec) / 86_400
         let remH = (Int(remainingSec) % 86_400) / 3600
+
+        // Active-day schedule subtracting Saturday 12:00 → Sunday 12:00 off window
+        let totalActiveDays = max(1.0, activeDays(from: cycleStart, to: resetTime, calendar: cal))
+        let activeElapsedDays = activeDays(from: cycleStart, to: min(now, resetTime), calendar: cal)
+        let activeRemainingDays = max(0.05, activeDays(from: max(now, cycleStart), to: resetTime, calendar: cal))
+        let elapsedFrac = max(0.01, activeElapsedDays / totalActiveDays)
+        let elapsedPct = elapsedFrac * 100.0
+
+        let offWindowDays = offWindowIntervals(within: cycleStart, to: resetTime, calendar: cal).map {
+            (max(0, min(7, $0.0.timeIntervalSince(cycleStart) / 86_400.0)),
+             max(0, min(7, $0.1.timeIntervalSince(cycleStart) / 86_400.0)))
+        }
+        var targetPts: [(Double, Double)] = [(0, 0)]
+        for hour in stride(from: 6, through: 7 * 24, by: 6) {
+            let t = cycleStart.addingTimeInterval(Double(hour) * 3600)
+            let d = Double(hour) / 24.0
+            let pct = (activeDays(from: cycleStart, to: t, calendar: cal) / totalActiveDays) * 100.0
+            targetPts.append((d, pct))
+        }
+        let dailyActiveFractions: [Double] = (0..<7).map { day in
+            let s = cycleStart.addingTimeInterval(Double(day) * 86_400)
+            let e = cycleStart.addingTimeInterval(Double(day + 1) * 86_400)
+            return activeDays(from: s, to: e, calendar: cal)
+        }
 
         let gUsed = current.geminiWeekUsed
         let gLeft = max(0, 100 - gUsed)
         let deltaVsPace = gUsed - Int(elapsedPct.rounded())
-        let evenDailyRate = 100.0 / 7.0
-        // Damped empirical rate (2-day even-pace prior) blended with even pace over the first 2 days after cycle renewal
-        let empiricalRate = (Double(gUsed) + 2.0 * evenDailyRate) / (elapsedDays + 2.0)
-        let confidence = min(1.0, elapsedDays / 2.0)
+        let evenDailyRate = 100.0 / totalActiveDays
+        // Damped empirical rate (2 active-day even-pace prior) blended with even pace over the first 2 active days
+        let empiricalRate = (Double(gUsed) + 2.0 * evenDailyRate) / (activeElapsedDays + 2.0)
+        let confidence = min(1.0, activeElapsedDays / 2.0)
         let projRate = evenDailyRate * (1.0 - confidence) + empiricalRate * confidence
-        let proj = min(150.0, Double(gUsed) + remainingDays * projRate)
-        let ratio = elapsedDays < 1.0 ? (projRate / evenDailyRate) : (Double(gUsed) / elapsedPct)
-        let dailyBudget = Double(gLeft) / remainingDays
+        let proj = min(150.0, Double(gUsed) + activeRemainingDays * projRate)
+        let ratio = activeElapsedDays < 1.0 ? (projRate / evenDailyRate) : (Double(gUsed) / elapsedPct)
+        let dailyBudget = Double(gLeft) / activeRemainingDays
 
-        // Claude & GPT's own 7-day cycle
+        // Claude & GPT's own 7-day cycle (using active days too)
         let cReset = current.claudeResetTime
         let cCycleStart = cReset?.addingTimeInterval(-cycle)
         let cElapsedSec = cCycleStart.map { max(0, min(cycle, now.timeIntervalSince($0))) } ?? elapsedSec
         let cElapsedDays = cElapsedSec / 86_400.0
-        let cElapsedPct = max(0.5, (cElapsedSec / cycle) * 100.0)
+        let cElapsedPct: Double
+        if let cReset, let cCycleStart {
+            let cTotalActive = max(1.0, activeDays(from: cCycleStart, to: cReset, calendar: cal))
+            let cActiveElapsed = activeDays(from: cCycleStart, to: min(now, cReset), calendar: cal)
+            cElapsedPct = max(0.5, (cActiveElapsed / cTotalActive) * 100.0)
+        } else {
+            cElapsedPct = max(0.5, (cElapsedSec / cycle) * 100.0)
+        }
 
         let statusLabel: String
         let barColor: NSColor
@@ -6272,7 +6352,6 @@ struct AntigravityQuotaMetrics {
             guard let rt = item.resetTime else { return false }
             return abs(rt.timeIntervalSince(resetTime)) < 60 && item.at >= cycleStart
         }
-        let cal = Calendar.current
         let startOfToday = cal.startOfDay(for: now)
         let deltaText: String
         if isEvening {
@@ -6352,6 +6431,9 @@ struct AntigravityQuotaMetrics {
             deltaText: deltaText,
             isEvening: isEvening,
             curvePoints: pts,
+            offWindowDays: offWindowDays,
+            targetCurvePoints: targetPts,
+            dailyActiveFractions: dailyActiveFractions,
             barColor: barColor,
             projColor: projColor,
             pillBackground: pillBg,
