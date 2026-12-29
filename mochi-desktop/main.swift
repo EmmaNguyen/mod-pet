@@ -3266,9 +3266,14 @@ final class BriefView: NSView {
 
         // Cycle elapsed micro caption
         let capFont = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular)
-        let capText = m.elapsedDays < 0.5
-            ? String(format: "Renewed · %.1f%% elapsed", m.elapsedPercent)
-            : String(format: "Cycle %.1f%% elapsed", m.elapsedPercent)
+        let capText: String
+        if m.hasBonusReset {
+            capText = String(format: "Bonus reset · %.1f%% elapsed", m.elapsedPercent)
+        } else if m.elapsedDays < 0.5 {
+            capText = String(format: "Renewed · %.1f%% elapsed", m.elapsedPercent)
+        } else {
+            capText = String(format: "Cycle %.1f%% elapsed", m.elapsedPercent)
+        }
         drawLine(capText, capFont, .tertiaryLabelColor, x: pad + cp, y: cy - 1, width: cw * 0.58, draw: draw)
         drawLine(m.resetClockText, capFont, .tertiaryLabelColor, x: pad + cp + cw * 0.58, y: cy - 1, width: cw * 0.42, align: .right, draw: draw)
         cy += 14
@@ -3314,7 +3319,11 @@ final class BriefView: NSView {
         let out = NSMutableAttributedString()
         let baseAttrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: m.tipForeground, .paragraphStyle: para]
         let boldAttrs: [NSAttributedString.Key: Any] = [.font: boldFont, .foregroundColor: m.tipForeground, .paragraphStyle: para]
-        if m.isEvening {
+        if m.hasBonusReset {
+            out.append(NSAttributedString(string: "Bonus reset! Safe cap: ", attributes: baseAttrs))
+            out.append(NSAttributedString(string: String(format: "%.1f%%/active day", m.dailyBudget), attributes: boldAttrs))
+            out.append(NSAttributedString(string: " (proj. ~\(Int(m.projectedAtReset.rounded()))% at \(m.resetClockText)).", attributes: baseAttrs))
+        } else if m.isEvening {
             out.append(NSAttributedString(string: "Tomorrow's cap: ", attributes: baseAttrs))
             out.append(NSAttributedString(string: String(format: "%.1f%%/day", m.dailyBudget), attributes: boldAttrs))
             out.append(NSAttributedString(string: " (proj. \(Int(m.projectedAtReset.rounded()))% at reset, off Sat PM–Sun AM).", attributes: baseAttrs))
@@ -3447,7 +3456,40 @@ final class BriefView: NSView {
             }
         }
 
-        // Actual monotonic step area + line (Gemini)
+        // Pre-bonus-reset segments (faded blue) + bonus reset vertical marker
+        for seg in m.preBonusSegments where seg.count >= 2 {
+            let preLine = stepPath(from: seg, monotonic: true)
+            let preArea = preLine.copy() as! NSBezierPath
+            preArea.line(to: NSPoint(x: sx(seg.last!.0), y: sy(0)))
+            preArea.line(to: NSPoint(x: sx(seg[0].0), y: sy(0)))
+            preArea.close()
+            NSColor(hex: 0x4DA3FF).withAlphaComponent(0.07).setFill()
+            preArea.fill()
+
+            preLine.lineWidth = 1.4
+            preLine.lineJoinStyle = .miter
+            preLine.setLineDash([2.5, 2], count: 2, phase: 0)
+            NSColor(hex: 0x4DA3FF).withAlphaComponent(0.45).setStroke()
+            preLine.stroke()
+        }
+        let bonusColor = NSColor(hex: 0x22B8CF)
+        let bonusLabelAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 8, weight: .semibold), .foregroundColor: bonusColor]
+        for bDay in m.bonusResetDays {
+            let bx = sx(bDay)
+            let bLine = NSBezierPath()
+            bLine.move(to: NSPoint(x: bx, y: sy(0)))
+            bLine.line(to: NSPoint(x: bx, y: sy(104)))
+            bLine.lineWidth = 1.0
+            bLine.setLineDash([2.5, 2], count: 2, phase: 0)
+            bonusColor.withAlphaComponent(0.75).setStroke()
+            bLine.stroke()
+            let blbl = "Bonus" as NSString
+            let bsz = blbl.size(withAttributes: bonusLabelAttrs)
+            let btx = min(sx(7) - bsz.width - 2, max(sx(0) + 2, bx - bsz.width / 2))
+            blbl.draw(at: NSPoint(x: btx, y: sy(108)), withAttributes: bonusLabelAttrs)
+        }
+
+        // Actual monotonic step area + line (Gemini active segment since periodic or bonus reset)
         let pts = m.curvePoints
         if pts.count >= 2 {
             let linePath = stepPath(from: pts, monotonic: true)
@@ -6172,7 +6214,7 @@ enum AntigravityQuotaHistory {
         items.append(snap)
         let cutoff = snap.at.addingTimeInterval(-14 * 86_400)
         items = items.filter { $0.at >= cutoff }
-        if items.count > 240 { items = Array(items.suffix(240)) }
+        if items.count > 2000 { items = Array(items.suffix(2000)) }
         write(items)
     }
 }
@@ -6201,6 +6243,9 @@ struct AntigravityQuotaMetrics {
     var deltaText: String
     var isEvening: Bool
     var curvePoints: [(Double, Double)]
+    var preBonusSegments: [[(Double, Double)]]
+    var bonusResetDays: [Double]
+    var hasBonusReset: Bool { !bonusResetDays.isEmpty }
     var offWindowDays: [(Double, Double)]
     var targetCurvePoints: [(Double, Double)]
     var dailyActiveFractions: [Double]
@@ -6276,16 +6321,64 @@ struct AntigravityQuotaMetrics {
             return activeDays(from: s, to: e, calendar: cal)
         }
 
+        // Read same-periodic-cycle history first so we can separate a periodic reset from a mid-cycle bonus reset
+        let history = AntigravityQuotaHistory.read()
+        let sameGeminiCycle = history.filter { item in
+            guard let rt = item.resetTime else { return false }
+            return abs(rt.timeIntervalSince(resetTime)) < 60 && item.at >= cycleStart
+        }
+
         let gUsed = current.geminiWeekUsed
         let gLeft = max(0, 100 - gUsed)
-        let deltaVsPace = gUsed - Int(elapsedPct.rounded())
+
+        // Detect mid-cycle bonus resets (used% drops >= 15% while periodic resetTime is unchanged)
+        var bonusResetOffset = 0
+        var bonusResetDays: [Double] = []
+        var latestBonusResetAt: Date? = nil
+        var preBonusSegments: [[(Double, Double)]] = []
+        var activeSeg: [(Double, Double)] = []
+        if let first = sameGeminiCycle.first, first.at > cycleStart {
+            activeSeg.append((0, 0))
+        } else {
+            activeSeg.append((0, 0))
+        }
+        var prevUsed = 0
+        for item in sameGeminiCycle where item.at > cycleStart && item.at < now {
+            let d = max(0, min(7, item.at.timeIntervalSince(cycleStart) / 86_400.0))
+            if prevUsed - item.geminiWeekUsed >= 15 {
+                // Mid-cycle bonus reset! Close previous segment and start a fresh post-bonus segment
+                bonusResetOffset += (prevUsed - item.geminiWeekUsed)
+                bonusResetDays.append(d)
+                latestBonusResetAt = item.at
+                if activeSeg.count >= 2 { preBonusSegments.append(activeSeg) }
+                activeSeg = [(d, Double(item.geminiWeekUsed))]
+            } else {
+                activeSeg.append((d, Double(item.geminiWeekUsed)))
+            }
+            prevUsed = max(prevUsed, item.geminiWeekUsed)
+            if latestBonusResetAt == item.at { prevUsed = item.geminiWeekUsed }
+        }
+        if prevUsed - gUsed >= 15 {
+            bonusResetOffset += (prevUsed - gUsed)
+            bonusResetDays.append(elapsedDays)
+            latestBonusResetAt = now
+            if activeSeg.count >= 2 { preBonusSegments.append(activeSeg) }
+            activeSeg = [(elapsedDays, Double(gUsed))]
+        } else {
+            activeSeg.append((elapsedDays, Double(gUsed)))
+        }
+        let pts = activeSeg
+
+        // Use total cumulative consumption across the cycle (pre-bonus + post-bonus) for true daily burn rate,
+        // while projecting the CURRENT post-bonus bucket from `gUsed` to the periodic `resetTime`.
+        let cumulativeUsed = bonusResetOffset + gUsed
+        let deltaVsPace = cumulativeUsed - Int(elapsedPct.rounded())
         let evenDailyRate = 100.0 / totalActiveDays
-        // Damped empirical rate (2 active-day even-pace prior) blended with even pace over the first 2 active days
-        let empiricalRate = (Double(gUsed) + 2.0 * evenDailyRate) / (activeElapsedDays + 2.0)
+        let empiricalRate = (Double(cumulativeUsed) + 2.0 * evenDailyRate) / (activeElapsedDays + 2.0)
         let confidence = min(1.0, activeElapsedDays / 2.0)
         let projRate = evenDailyRate * (1.0 - confidence) + empiricalRate * confidence
         let proj = min(150.0, Double(gUsed) + activeRemainingDays * projRate)
-        let ratio = activeElapsedDays < 1.0 ? (projRate / evenDailyRate) : (Double(gUsed) / elapsedPct)
+        let ratio = activeElapsedDays < 1.0 ? (projRate / evenDailyRate) : (Double(cumulativeUsed) / elapsedPct)
         let dailyBudget = Double(gLeft) / activeRemainingDays
 
         // Claude & GPT's own 7-day cycle (using active days too)
@@ -6311,7 +6404,16 @@ struct AntigravityQuotaMetrics {
         let tipBorder: NSColor
         let tipFg: NSColor
 
-        if deltaVsPace < -12 {
+        if !bonusResetDays.isEmpty && proj <= 112 {
+            statusLabel = "bonus"
+            barColor = NSColor(hex: 0x22B8CF)
+            projColor = NSColor(hex: 0x22B8CF)
+            pillBg = adaptiveColor(NSColor(hex: 0x1098AD).withAlphaComponent(0.14), NSColor(hex: 0x22B8CF).withAlphaComponent(0.20))
+            pillFg = adaptiveColor(NSColor(hex: 0x0B7285), NSColor(hex: 0x66D9E8))
+            tipBg = adaptiveColor(NSColor(hex: 0x1098AD).withAlphaComponent(0.10), NSColor(hex: 0x22B8CF).withAlphaComponent(0.13))
+            tipBorder = adaptiveColor(NSColor(hex: 0x1098AD).withAlphaComponent(0.25), NSColor(hex: 0x22B8CF).withAlphaComponent(0.30))
+            tipFg = adaptiveColor(NSColor(hex: 0x0B5E6E), NSColor(hex: 0xC5F6FA))
+        } else if deltaVsPace < -12 {
             statusLabel = "under pace"
             barColor = NSColor(hex: 0x4DA3FF)
             projColor = NSColor(hex: 0x4DA3FF)
@@ -6346,16 +6448,13 @@ struct AntigravityQuotaMetrics {
                 : adaptiveColor(NSColor(hex: 0x1E5F2C), NSColor(hex: 0xC7F2CF))
         }
 
-        // Compute cycle-safe delta & curves from persisted history (never cross a reset boundary)
-        let history = AntigravityQuotaHistory.read()
-        let sameGeminiCycle = history.filter { item in
-            guard let rt = item.resetTime else { return false }
-            return abs(rt.timeIntervalSince(resetTime)) < 60 && item.at >= cycleStart
-        }
         let startOfToday = cal.startOfDay(for: now)
+        let deltaFloor = latestBonusResetAt.map { max($0, startOfToday) } ?? startOfToday
         let deltaText: String
-        if isEvening {
-            let ref = sameGeminiCycle.first { $0.at >= startOfToday } ?? sameGeminiCycle.last { $0.at < startOfToday }
+        if let latestBonusResetAt, latestBonusResetAt >= startOfToday {
+            deltaText = "+\(gUsed)% after bonus"
+        } else if isEvening {
+            let ref = sameGeminiCycle.first { $0.at >= deltaFloor } ?? sameGeminiCycle.last { $0.at < deltaFloor }
             if let ref {
                 let dg = max(0, gUsed - ref.geminiWeekUsed)
                 let dc = max(0, current.claudeWeekUsed - ref.claudeWeekUsed)
@@ -6364,7 +6463,7 @@ struct AntigravityQuotaMetrics {
                 deltaText = "+\(gUsed)% this cycle"
             }
         } else {
-            let ref = sameGeminiCycle.last { $0.at < startOfToday }
+            let ref = sameGeminiCycle.last { $0.at < deltaFloor }
             if let ref {
                 let dg = max(0, gUsed - ref.geminiWeekUsed)
                 deltaText = "+\(dg)% overnight"
@@ -6372,13 +6471,6 @@ struct AntigravityQuotaMetrics {
                 deltaText = "+\(gUsed)% this cycle"
             }
         }
-
-        var pts: [(Double, Double)] = [(0, 0)]
-        for item in sameGeminiCycle where item.at > cycleStart && item.at < now {
-            let d = max(0, min(7, item.at.timeIntervalSince(cycleStart) / 86_400.0))
-            pts.append((d, Double(item.geminiWeekUsed)))
-        }
-        pts.append((elapsedDays, Double(gUsed)))
 
         // Both curves plotted on the SAME real calendar timeline [cycleStart ... resetTime], ending at the same `elapsedDays` ("Now")
         var cPts: [(Double, Double)] = []
@@ -6431,6 +6523,8 @@ struct AntigravityQuotaMetrics {
             deltaText: deltaText,
             isEvening: isEvening,
             curvePoints: pts,
+            preBonusSegments: preBonusSegments,
+            bonusResetDays: bonusResetDays,
             offWindowDays: offWindowDays,
             targetCurvePoints: targetPts,
             dailyActiveFractions: dailyActiveFractions,
