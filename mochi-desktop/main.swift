@@ -3605,9 +3605,9 @@ final class BriefView: NSView {
         dot.lineWidth = 1.4
         dot.stroke()
 
-        // X-axis weekday labels starting with Today on the left
+        // X-axis weekday labels starting with Today on the left (e.g. Today, Wed 30, Thu 31)
         let wdFmt = DateFormatter()
-        wdFmt.dateFormat = "EEE"
+        wdFmt.dateFormat = "EEE d"
         let resetDayIdx = Int(floor(resetDay))
         for dayIdx in 0..<7 {
             let isToday = (dayIdx == 0)
@@ -3617,11 +3617,11 @@ final class BriefView: NSView {
             let color: NSColor
             let weight: NSFont.Weight
             if isToday {
-                text = isReset ? "Today·Rst" : "Today"
+                text = "Today"
                 color = thisColor
                 weight = .bold
             } else if isReset {
-                text = "\(wdFmt.string(from: dayDate))·Rst"
+                text = wdFmt.string(from: dayDate)
                 color = resetColor
                 weight = .semibold
             } else {
@@ -3629,7 +3629,7 @@ final class BriefView: NSView {
                 color = .tertiaryLabelColor
                 weight = .regular
             }
-            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 8.2, weight: weight), .foregroundColor: color]
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 7.6, weight: weight), .foregroundColor: color]
             let ns = text as NSString
             let sz = ns.size(withAttributes: attrs)
             let midX = (sx(Double(dayIdx)) + sx(Double(dayIdx + 1))) / 2.0
