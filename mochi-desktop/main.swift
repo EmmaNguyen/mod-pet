@@ -3530,32 +3530,35 @@ final class BriefView: NSView {
             linePath.stroke()
         }
 
-        // Dashed daily step-function projection weighted by active (non-off) time per day,
-        // stepping at Day (curFloor+1)..6 so Day 7 sits flat at projected %
+        // Dashed daily step-function projection: every remaining day up to the 7-day reset (including rest of today)
+        // steps up proportionally to its active (non-off) time, ending flat on Day 7 at projected %
         let projYVal = min(112.0, m.projectedAtReset)
         let curVal = Double(m.geminiWeekUsed)
         let curFloor = min(6, max(0, Int(floor(m.elapsedDays))))
-        let stepsRemaining = 6 - curFloor
+        let cycleStartDate = m.resetTime.addingTimeInterval(-7 * 86_400)
         let projPath = NSBezierPath()
         projPath.move(to: NSPoint(x: nowX, y: sy(curVal)))
-        if stepsRemaining > 0 {
-            let weights: [Double] = (1...stepsRemaining).map { k in
-                let idx = curFloor + k
-                return idx < m.dailyActiveFractions.count ? m.dailyActiveFractions[idx] : 1.0
+        // Build segments from `now` through each day boundary up to Day 7 (the 7-day periodic reset)
+        var segBounds: [(Double, Double, Double)] = [] // (startDay, endDay, activeWeight)
+        for day in curFloor..<7 {
+            let sDay = max(m.elapsedDays, Double(day))
+            let eDay = Double(day + 1)
+            guard eDay > sDay + 0.001 else { continue }
+            let sDate = cycleStartDate.addingTimeInterval(sDay * 86_400)
+            let eDate = cycleStartDate.addingTimeInterval(eDay * 86_400)
+            let w = AntigravityQuotaMetrics.activeDays(from: sDate, to: eDate)
+            segBounds.append((sDay, eDay, w))
+        }
+        let totalWeight = max(0.001, segBounds.reduce(0.0) { $0 + $1.2 })
+        let totalRise = projYVal - curVal
+        var level = curVal
+        for (sDay, eDay, w) in segBounds {
+            let nextLevel = min(112.0, level + totalRise * (w / totalWeight))
+            if abs(nextLevel - level) > 0.05 {
+                projPath.line(to: NSPoint(x: sx(sDay), y: sy(nextLevel)))
             }
-            let totalWeight = max(0.001, weights.reduce(0, +))
-            let totalRise = projYVal - curVal
-            var level = curVal
-            for k in 1...stepsRemaining {
-                let d = Double(curFloor + k)
-                let nextLevel = min(112.0, level + totalRise * (weights[k - 1] / totalWeight))
-                projPath.line(to: NSPoint(x: sx(d), y: sy(level)))
-                projPath.line(to: NSPoint(x: sx(d), y: sy(nextLevel)))
-                level = nextLevel
-            }
-            projPath.line(to: NSPoint(x: sx(7), y: sy(level)))
-        } else {
-            projPath.line(to: NSPoint(x: sx(7), y: sy(projYVal)))
+            projPath.line(to: NSPoint(x: sx(eDay), y: sy(nextLevel)))
+            level = nextLevel
         }
         projPath.lineWidth = 1.4
         projPath.setLineDash([3, 2.5], count: 2, phase: 0)
@@ -6114,8 +6117,10 @@ enum DailyPace { case over, onPace, under }
 func weeklyDailyPace(usedPercent: Int, resets: Date?, now: Date = Date()) -> DailyPace {
     guard let resets, resets > now else { return .onPace }
     let cycle: TimeInterval = 7 * 86_400
-    let left = max(0, min(cycle, resets.timeIntervalSince(now)))
-    let expected = Int(((1.0 - left / cycle) * 100).rounded())
+    let cycleStart = resets.addingTimeInterval(-cycle)
+    let totalActive = max(1.0, AntigravityQuotaMetrics.activeDays(from: cycleStart, to: resets))
+    let activeElapsed = AntigravityQuotaMetrics.activeDays(from: cycleStart, to: min(now, resets))
+    let expected = Int(((activeElapsed / totalActive) * 100.0).rounded())
     let delta = usedPercent - expected
     if delta > 12 { return .over }
     if delta < -12 { return .under }
@@ -6440,7 +6445,7 @@ struct AntigravityQuotaMetrics {
         var cBonusResetDays: [Double] = []
         var latestClaudeBonusResetAt: Date? = nil
         var cActiveSeg: [(Double, Double)] = []
-        if let cReset, let cCycleStart {
+        if cReset != nil, let cCycleStart {
             var cPrevUsed = 0
             if cCycleStart <= cycleStart {
                 let atStart = sameClaudeCycle.last { $0.at <= cycleStart }?.claudeWeekUsed
