@@ -3226,7 +3226,8 @@ final class BriefView: NSView {
         drawLine(pillText, pillFont, m.pillForeground, x: pillRect.minX, y: pillRect.minY + 2, width: pillRect.width, align: .center, draw: draw)
 
         let resetFont = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
-        drawLine("Resets in \(m.remainingText)", resetFont, .secondaryLabelColor, x: pillRect.maxX + 6, y: cy + 2, width: cw - pillW - 6, align: .right, draw: draw)
+        let resetLine = m.claudeRemainingText.map { "G \(m.remainingText) · C/G \($0)" } ?? "Resets in \(m.remainingText)"
+        drawLine(resetLine, resetFont, .secondaryLabelColor, x: pillRect.maxX + 6, y: cy + 2, width: cw - pillW - 6, align: .right, draw: draw)
         cy += 24
 
         // Three compact progress bars
@@ -3262,7 +3263,8 @@ final class BriefView: NSView {
         drawBarRow(label: "Gemini · Weekly", bold: true, used: m.geminiWeekUsed, rightSub: "\(m.geminiWeekLeft)% left", color: m.barColor, tickPct: m.elapsedPercent)
         let g5Color: NSColor = m.gemini5hUsed >= 85 ? NSColor(hex: 0xE03131) : (m.gemini5hUsed >= 65 ? NSColor(hex: 0xF08C00) : NSColor(hex: 0x30C24B))
         drawBarRow(label: "Gemini · 5-Hour", bold: false, used: m.gemini5hUsed, rightSub: "\(m.gemini5hLeft)% left", color: g5Color, tickPct: nil)
-        drawBarRow(label: "Claude & GPT", bold: false, used: m.claudeWeekUsed, rightSub: "5h \(m.claude5hLeft)% left", color: claudeColor, tickPct: m.claudeElapsedPercent)
+        let cSub = m.claudeHasBonusReset ? "bonus · 5h \(m.claude5hLeft)%" : "5h \(m.claude5hLeft)% left"
+        drawBarRow(label: "Claude & GPT", bold: false, used: m.claudeWeekUsed, rightSub: cSub, color: claudeColor, tickPct: m.claudeElapsedPercent)
 
         // Cycle elapsed micro caption
         let capFont = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular)
@@ -3427,32 +3429,53 @@ final class BriefView: NSView {
         adaptiveColor(NSColor.black.withAlphaComponent(0.18), NSColor.white.withAlphaComponent(0.24)).setStroke()
         nowLine.stroke()
 
+        // Claude & GPT pre-bonus segments (faded purple) + independent bonus reset marker
+        let claudePurple = NSColor(hex: 0xA78BFA)
+        for seg in m.claudePreBonusSegments where seg.count >= 2 {
+            let preLine = stepPath(from: seg, monotonic: true)
+            preLine.lineWidth = 1.3
+            preLine.lineJoinStyle = .miter
+            preLine.setLineDash([2.5, 2], count: 2, phase: 0)
+            claudePurple.withAlphaComponent(0.42).setStroke()
+            preLine.stroke()
+        }
+        for cbDay in m.claudeBonusResetDays {
+            let cbx = sx(cbDay)
+            let cbLine = NSBezierPath()
+            cbLine.move(to: NSPoint(x: cbx, y: sy(0)))
+            cbLine.line(to: NSPoint(x: cbx, y: sy(100)))
+            cbLine.lineWidth = 0.9
+            cbLine.setLineDash([2, 2], count: 2, phase: 0)
+            claudePurple.withAlphaComponent(0.75).setStroke()
+            cbLine.stroke()
+        }
+
         // Claude & GPT monotonic step curve on the SAME real calendar timeline (ends at nowX)
         let cPts = m.claudeCurvePoints
-        if cPts.count >= 2 && m.claudeWeekUsed > 0 {
+        if cPts.count >= 2 && (m.claudeWeekUsed > 0 || m.claudeHasBonusReset) {
             let cLine = stepPath(from: cPts, monotonic: true)
             cLine.lineWidth = 1.7
             cLine.lineJoinStyle = .miter
             cLine.lineCapStyle = .round
-            NSColor(hex: 0xA78BFA).setStroke()
+            claudePurple.setStroke()
             cLine.stroke()
             let cNowY = sy(Double(m.claudeWeekUsed))
             let cDot = NSBezierPath(ovalIn: NSRect(x: nowX - 3, y: cNowY - 3, width: 6, height: 6))
-            NSColor(hex: 0xA78BFA).setFill()
+            claudePurple.setFill()
             cDot.fill()
-            // Subtle purple tick where Claude/GPT resets on this timeline
-            if let cReset = m.claudeResetTime {
-                let start = m.resetTime.addingTimeInterval(-7 * 86_400)
-                let cResetDay = cReset.timeIntervalSince(start) / 86_400.0
-                if cResetDay > 0.1 && cResetDay < 6.95 {
-                    let rx = sx(cResetDay)
-                    let tick = NSBezierPath()
-                    tick.move(to: NSPoint(x: rx, y: sy(0)))
-                    tick.line(to: NSPoint(x: rx, y: sy(10)))
-                    tick.lineWidth = 1.4
-                    NSColor(hex: 0xA78BFA).withAlphaComponent(0.8).setStroke()
-                    tick.stroke()
-                }
+        }
+        // Subtle purple tick where Claude/GPT's own periodic cycle resets on this timeline
+        if let cReset = m.claudeResetTime {
+            let start = m.resetTime.addingTimeInterval(-7 * 86_400)
+            let cResetDay = cReset.timeIntervalSince(start) / 86_400.0
+            if cResetDay > 0.1 && cResetDay < 6.95 {
+                let rx = sx(cResetDay)
+                let tick = NSBezierPath()
+                tick.move(to: NSPoint(x: rx, y: sy(0)))
+                tick.line(to: NSPoint(x: rx, y: sy(10)))
+                tick.lineWidth = 1.4
+                claudePurple.withAlphaComponent(0.8).setStroke()
+                tick.stroke()
             }
         }
 
@@ -6229,9 +6252,13 @@ struct AntigravityQuotaMetrics {
     var claude5hLeft: Int
     var resetTime: Date
     var claudeResetTime: Date?
+    var claudeRemainingText: String?
     var claudeElapsedDays: Double
     var claudeElapsedPercent: Double
     var claudeCurvePoints: [(Double, Double)]
+    var claudePreBonusSegments: [[(Double, Double)]]
+    var claudeBonusResetDays: [Double]
+    var claudeHasBonusReset: Bool { !claudeBonusResetDays.isEmpty }
     var resetClockText: String
     var remainingText: String
     var elapsedDays: Double
@@ -6381,11 +6408,15 @@ struct AntigravityQuotaMetrics {
         let ratio = activeElapsedDays < 1.0 ? (projRate / evenDailyRate) : (Double(cumulativeUsed) / elapsedPct)
         let dailyBudget = Double(gLeft) / activeRemainingDays
 
-        // Claude & GPT's own 7-day cycle (using active days too)
+        // Claude & GPT's own 7-day cycle — completely independent periodic & bonus reset tracking
         let cReset = current.claudeResetTime
         let cCycleStart = cReset?.addingTimeInterval(-cycle)
         let cElapsedSec = cCycleStart.map { max(0, min(cycle, now.timeIntervalSince($0))) } ?? elapsedSec
         let cElapsedDays = cElapsedSec / 86_400.0
+        let cRemainingText: String? = cReset.map { r in
+            let s = max(0, Int(r.timeIntervalSince(now)))
+            return "\(s / 86_400)d \((s % 86_400) / 3600)h"
+        }
         let cElapsedPct: Double
         if let cReset, let cCycleStart {
             let cTotalActive = max(1.0, activeDays(from: cCycleStart, to: cReset, calendar: cal))
@@ -6394,6 +6425,56 @@ struct AntigravityQuotaMetrics {
         } else {
             cElapsedPct = max(0.5, (cElapsedSec / cycle) * 100.0)
         }
+
+        let sameClaudeCycle: [AntigravityQuotaSnapshot]
+        if let cReset, let cCycleStart {
+            sameClaudeCycle = history.filter { item in
+                guard let rt = item.claudeResetTime else { return false }
+                return abs(rt.timeIntervalSince(cReset)) < 60 && item.at >= cCycleStart
+            }
+        } else {
+            sameClaudeCycle = []
+        }
+
+        var cPreBonusSegments: [[(Double, Double)]] = []
+        var cBonusResetDays: [Double] = []
+        var latestClaudeBonusResetAt: Date? = nil
+        var cActiveSeg: [(Double, Double)] = []
+        if let cReset, let cCycleStart {
+            var cPrevUsed = 0
+            if cCycleStart <= cycleStart {
+                let atStart = sameClaudeCycle.last { $0.at <= cycleStart }?.claudeWeekUsed
+                    ?? sameClaudeCycle.first?.claudeWeekUsed
+                    ?? current.claudeWeekUsed
+                cActiveSeg.append((0, Double(atStart)))
+                cPrevUsed = atStart
+            } else {
+                let startDay = max(0, min(7, cCycleStart.timeIntervalSince(cycleStart) / 86_400.0))
+                cActiveSeg.append((startDay, 0))
+            }
+            for item in sameClaudeCycle where item.at > cycleStart && item.at < now {
+                let d = max(0, min(7, item.at.timeIntervalSince(cycleStart) / 86_400.0))
+                if cPrevUsed - item.claudeWeekUsed >= 15 {
+                    cBonusResetDays.append(d)
+                    latestClaudeBonusResetAt = item.at
+                    if cActiveSeg.count >= 2 { cPreBonusSegments.append(cActiveSeg) }
+                    cActiveSeg = [(d, Double(item.claudeWeekUsed))]
+                    cPrevUsed = item.claudeWeekUsed
+                } else {
+                    cActiveSeg.append((d, Double(item.claudeWeekUsed)))
+                    cPrevUsed = max(cPrevUsed, item.claudeWeekUsed)
+                }
+            }
+            if cPrevUsed - current.claudeWeekUsed >= 15 {
+                cBonusResetDays.append(elapsedDays)
+                latestClaudeBonusResetAt = now
+                if cActiveSeg.count >= 2 { cPreBonusSegments.append(cActiveSeg) }
+                cActiveSeg = [(elapsedDays, Double(current.claudeWeekUsed))]
+            } else {
+                cActiveSeg.append((elapsedDays, Double(current.claudeWeekUsed)))
+            }
+        }
+        let cPts = cActiveSeg
 
         let statusLabel: String
         let barColor: NSColor
@@ -6450,18 +6531,16 @@ struct AntigravityQuotaMetrics {
 
         let startOfToday = cal.startOfDay(for: now)
         let deltaFloor = latestBonusResetAt.map { max($0, startOfToday) } ?? startOfToday
+        let cDeltaFloor = latestClaudeBonusResetAt.map { max($0, startOfToday) } ?? startOfToday
         let deltaText: String
         if let latestBonusResetAt, latestBonusResetAt >= startOfToday {
-            deltaText = "+\(gUsed)% after bonus"
+            deltaText = "+\(gUsed)% G after bonus"
         } else if isEvening {
-            let ref = sameGeminiCycle.first { $0.at >= deltaFloor } ?? sameGeminiCycle.last { $0.at < deltaFloor }
-            if let ref {
-                let dg = max(0, gUsed - ref.geminiWeekUsed)
-                let dc = max(0, current.claudeWeekUsed - ref.claudeWeekUsed)
-                deltaText = "+\(dg)% G, +\(dc)% C today"
-            } else {
-                deltaText = "+\(gUsed)% this cycle"
-            }
+            let gRef = sameGeminiCycle.first { $0.at >= deltaFloor } ?? sameGeminiCycle.last { $0.at < deltaFloor }
+            let cRef = sameClaudeCycle.first { $0.at >= cDeltaFloor } ?? sameClaudeCycle.last { $0.at < cDeltaFloor }
+            let dg = gRef.map { max(0, gUsed - $0.geminiWeekUsed) } ?? gUsed
+            let dc = cRef.map { max(0, current.claudeWeekUsed - $0.claudeWeekUsed) } ?? current.claudeWeekUsed
+            deltaText = "+\(dg)% G, +\(dc)% C today"
         } else {
             let ref = sameGeminiCycle.last { $0.at < deltaFloor }
             if let ref {
@@ -6470,30 +6549,6 @@ struct AntigravityQuotaMetrics {
             } else {
                 deltaText = "+\(gUsed)% this cycle"
             }
-        }
-
-        // Both curves plotted on the SAME real calendar timeline [cycleStart ... resetTime], ending at the same `elapsedDays` ("Now")
-        var cPts: [(Double, Double)] = []
-        if let cReset, let cCycleStart {
-            let sameClaudeCycle = history.filter { item in
-                guard let rt = item.claudeResetTime else { return false }
-                return abs(rt.timeIntervalSince(cReset)) < 60 && item.at >= cCycleStart
-            }
-            if cCycleStart <= cycleStart {
-                // Claude's cycle started before Gemini's: enter at the left edge (day 0) with its reading at cycleStart
-                let atStart = sameClaudeCycle.last { $0.at <= cycleStart }?.claudeWeekUsed
-                    ?? sameClaudeCycle.first?.claudeWeekUsed
-                    ?? current.claudeWeekUsed
-                cPts.append((0, Double(atStart)))
-            } else {
-                let startDay = max(0, min(7, cCycleStart.timeIntervalSince(cycleStart) / 86_400.0))
-                cPts.append((startDay, 0))
-            }
-            for item in sameClaudeCycle where item.at > cycleStart && item.at < now {
-                let d = max(0, min(7, item.at.timeIntervalSince(cycleStart) / 86_400.0))
-                cPts.append((d, Double(item.claudeWeekUsed)))
-            }
-            cPts.append((elapsedDays, Double(current.claudeWeekUsed)))
         }
 
         let resetFmt = DateFormatter()
@@ -6509,9 +6564,12 @@ struct AntigravityQuotaMetrics {
             claude5hLeft: current.claude5hLeft,
             resetTime: resetTime,
             claudeResetTime: cReset,
+            claudeRemainingText: cRemainingText,
             claudeElapsedDays: cElapsedDays,
             claudeElapsedPercent: cElapsedPct,
             claudeCurvePoints: cPts,
+            claudePreBonusSegments: cPreBonusSegments,
+            claudeBonusResetDays: cBonusResetDays,
             resetClockText: resetFmt.string(from: resetTime),
             remainingText: "\(remD)d \(remH)h",
             elapsedDays: elapsedDays,
