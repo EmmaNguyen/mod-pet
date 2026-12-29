@@ -3287,9 +3287,9 @@ final class BriefView: NSView {
                 NSRect(x: pad + cp, y: cy, width: cw, height: 0.5).fill()
             }
             cy += 6
-            drawLine("7-day pace", .systemFont(ofSize: 10.5, weight: .semibold), .secondaryLabelColor, x: pad + cp, y: cy, width: cw * 0.35, draw: draw)
+            drawLine("Gemini 7-day forecast", .systemFont(ofSize: 10.5, weight: .semibold), .secondaryLabelColor, x: pad + cp, y: cy, width: cw * 0.48, draw: draw)
             let legendFont = NSFont.systemFont(ofSize: 9.5, weight: .medium)
-            drawLine("G · C/G · ±12% · Est", legendFont, .tertiaryLabelColor, x: pad + cp + cw * 0.35, y: cy + 0.5, width: cw * 0.65, align: .right, draw: draw)
+            drawLine("This · Rst · Next · Off", legendFont, .tertiaryLabelColor, x: pad + cp + cw * 0.45, y: cy + 0.5, width: cw * 0.55, align: .right, draw: draw)
             cy += 15
             if draw {
                 drawPaceGraph(metrics: m, in: NSRect(x: pad + cp, y: cy, width: cw, height: 68))
@@ -3343,33 +3343,49 @@ final class BriefView: NSView {
     }
 
     private func drawPaceGraph(metrics m: AntigravityQuotaMetrics, in rect: NSRect) {
-        let padL: CGFloat = 24, padR: CGFloat = 6, padT: CGFloat = 6, padB: CGFloat = 15
+        let padL: CGFloat = 24, padR: CGFloat = 6, padT: CGFloat = 11, padB: CGFloat = 15
         let cw = rect.width - padL - padR
         let ch = rect.height - padT - padB
-        let maxY: CGFloat = 115
+        let maxY: CGFloat = 110
         let sx: (Double) -> CGFloat = { day in rect.minX + padL + CGFloat(min(7, max(0, day)) / 7.0) * cw }
         let sy: (Double) -> CGFloat = { pct in rect.minY + padT + ch - (CGFloat(min(Double(maxY), max(0, pct))) / maxY) * ch }
 
-        // Build a monotonic horizontal-then-vertical step path (suppresses 1% API jitter)
-        func stepPath(from raw: [(Double, Double)], monotonic: Bool = true) -> NSBezierPath {
-            let p = NSBezierPath()
-            guard let first = raw.first else { return p }
-            var curY = first.1
-            p.move(to: NSPoint(x: sx(first.0), y: sy(curY)))
-            for pt in raw.dropFirst() {
-                let nextY = monotonic ? max(curY, pt.1) : pt.1
-                let nx = sx(pt.0)
-                p.line(to: NSPoint(x: nx, y: sy(curY)))
-                if nextY != curY {
-                    p.line(to: NSPoint(x: nx, y: sy(nextY)))
-                    curY = nextY
+        let cal = Calendar.current
+        let todayStart = cal.startOfDay(for: m.now)
+        let horizonEnd = todayStart.addingTimeInterval(7 * 86_400)
+        let nowDay = max(0, min(1, m.now.timeIntervalSince(todayStart) / 86_400.0))
+        let resetDay = m.resetTime.timeIntervalSince(todayStart) / 86_400.0
+
+        let thisColor: NSColor = m.hasBonusReset ? NSColor(hex: 0x22B8CF) : m.barColor
+        let nextColor = NSColor(hex: 0x4DA3FF)
+        let resetColor = NSColor(hex: 0x51CF66)
+
+        // Subtle Today column highlight ([0, 1])
+        adaptiveColor(thisColor.withAlphaComponent(0.06), thisColor.withAlphaComponent(0.075)).setFill()
+        NSRect(x: sx(0), y: sy(105), width: sx(1) - sx(0), height: sy(0) - sy(105)).fill()
+
+        // Shaded Off-day band (Sat 12:00 → Sun 12:00) inside the forward 7-day window
+        let offBandFill = adaptiveColor(NSColor.black.withAlphaComponent(0.055), NSColor.white.withAlphaComponent(0.06))
+        let offLabelAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 7.5, weight: .medium), .foregroundColor: NSColor.tertiaryLabelColor]
+        for (osDate, oeDate) in AntigravityQuotaMetrics.offWindowIntervals(within: todayStart, to: horizonEnd, calendar: cal) {
+            let os = max(0, min(7, osDate.timeIntervalSince(todayStart) / 86_400.0))
+            let oe = max(0, min(7, oeDate.timeIntervalSince(todayStart) / 86_400.0))
+            let ox = sx(os)
+            let ow = sx(oe) - ox
+            if ow > 1 {
+                offBandFill.setFill()
+                NSRect(x: ox, y: sy(105), width: ow, height: sy(0) - sy(105)).fill()
+                if ow >= 18 {
+                    let lbl = "Off" as NSString
+                    let sz = lbl.size(withAttributes: offLabelAttrs)
+                    lbl.draw(at: NSPoint(x: ox + (ow - sz.width) / 2, y: sy(103)), withAttributes: offLabelAttrs)
                 }
             }
-            return p
         }
 
+        // Horizontal gridlines (0, 50, 100)
         let gridColor = adaptiveColor(NSColor.black.withAlphaComponent(0.07), NSColor.white.withAlphaComponent(0.09))
-        let vGridColor = adaptiveColor(NSColor.black.withAlphaComponent(0.045), NSColor.white.withAlphaComponent(0.055))
+        let vGridColor = adaptiveColor(NSColor.black.withAlphaComponent(0.045), NSColor.white.withAlphaComponent(0.06))
         let labelAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .regular), .foregroundColor: NSColor.tertiaryLabelColor]
         for v in [0.0, 50.0, 100.0] {
             let gy = sy(v)
@@ -3379,227 +3395,246 @@ final class BriefView: NSView {
             let sz = s.size(withAttributes: labelAttrs)
             s.draw(at: NSPoint(x: rect.minX + padL - sz.width - 4, y: gy - sz.height / 2), withAttributes: labelAttrs)
         }
-        // Subtle daily vertical gridlines (Day 1..6)
+
+        // Local midnight vertical gridlines (Days 1..6)
         vGridColor.setFill()
         for day in 1...6 {
-            NSRect(x: sx(Double(day)), y: sy(108), width: 0.5, height: sy(0) - sy(108)).fill()
+            NSRect(x: sx(Double(day)), y: sy(105), width: 0.5, height: sy(0) - sy(105)).fill()
         }
 
-        // Subtle shaded off-day band (Saturday 12:00 → Sunday 12:00)
-        let offBandFill = adaptiveColor(NSColor.black.withAlphaComponent(0.055), NSColor.white.withAlphaComponent(0.06))
-        let offLabelAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 8, weight: .medium), .foregroundColor: NSColor.tertiaryLabelColor]
-        for (os, oe) in m.offWindowDays where oe > os {
-            let ox = sx(os)
-            let ow = sx(oe) - ox
-            offBandFill.setFill()
-            NSRect(x: ox, y: sy(108), width: ow, height: sy(0) - sy(108)).fill()
-            if ow >= 18 {
-                let lbl = "Off" as NSString
-                let sz = lbl.size(withAttributes: offLabelAttrs)
-                lbl.draw(at: NSPoint(x: ox + (ow - sz.width) / 2, y: sy(106)), withAttributes: offLabelAttrs)
+        // Subtle green even-pace reference for the NEXT cycle (flat across Off window)
+        if resetDay >= 0 && resetDay < 6.9 {
+            let refPath = NSBezierPath()
+            let nextTotalActive = max(1.0, AntigravityQuotaMetrics.activeDays(from: m.resetTime, to: m.resetTime.addingTimeInterval(7 * 86_400), calendar: cal))
+            refPath.move(to: NSPoint(x: sx(resetDay), y: sy(0)))
+            let steps = Int(ceil((7.0 - resetDay) * 4.0))
+            for i in 1...max(1, steps) {
+                let d = min(7.0, resetDay + Double(i) * 0.25)
+                let t = todayStart.addingTimeInterval(d * 86_400)
+                let act = AntigravityQuotaMetrics.activeDays(from: m.resetTime, to: t, calendar: cal)
+                refPath.line(to: NSPoint(x: sx(d), y: sy(min(105, (act / nextTotalActive) * 100.0))))
             }
+            refPath.lineWidth = 1.0
+            refPath.setLineDash([2.5, 3], count: 2, phase: 0)
+            NSColor(hex: 0x30C24B).withAlphaComponent(0.35).setStroke()
+            refPath.stroke()
         }
 
-        // Shaded ±12% on-pace corridor (pauses flat across the off-day window)
-        let targetPts: [(Double, Double)] = m.targetCurvePoints
-        let band = NSBezierPath()
-        band.move(to: NSPoint(x: sx(targetPts[0].0), y: sy(min(100, targetPts[0].1 + 12))))
-        for p in targetPts.dropFirst() { band.line(to: NSPoint(x: sx(p.0), y: sy(min(100, p.1 + 12)))) }
-        for p in targetPts.reversed() { band.line(to: NSPoint(x: sx(p.0), y: sy(max(0, p.1 - 12)))) }
-        band.close()
-        NSColor(hex: 0x30C24B).withAlphaComponent(0.11).setFill()
-        band.fill()
+        // Helper to draw a daily step forecast across [startDate, endDate]
+        func drawStepForecast(from startDate: Date, startVal: Double, to endDate: Date, ratePerActiveDay: Double, clampMax: Double, color: NSColor, fillAlpha: CGFloat, showEndLabel: Bool, stepLabels: Bool) -> Double {
+            guard endDate > startDate else { return startVal }
+            let startD = max(0, min(7, startDate.timeIntervalSince(todayStart) / 86_400.0))
+            let endD = max(0, min(7, endDate.timeIntervalSince(todayStart) / 86_400.0))
+            guard endD > startD + 0.002 else { return startVal }
 
-        // Dotted even-pace baseline (flat during Sat PM–Sun AM off window)
-        let basePath = NSBezierPath()
-        basePath.move(to: NSPoint(x: sx(targetPts[0].0), y: sy(targetPts[0].1)))
-        for p in targetPts.dropFirst() { basePath.line(to: NSPoint(x: sx(p.0), y: sy(p.1))) }
-        basePath.lineWidth = 1.1
-        basePath.setLineDash([2.5, 3], count: 2, phase: 0)
-        NSColor(hex: 0x30C24B).withAlphaComponent(0.48).setStroke()
-        basePath.stroke()
+            let linePath = NSBezierPath()
+            linePath.move(to: NSPoint(x: sx(startD), y: sy(startVal)))
+            var level = startVal
+            var curDayIdx = max(0, Int(floor(startD)))
+            var labelQueue: [(Double, Double, String)] = [] // (midD, yVal, text)
 
-        // Subtle vertical "Now" line so every curve visibly ends at the exact same current time
-        let nowX = sx(m.elapsedDays), nowY = sy(Double(m.geminiWeekUsed))
-        let nowLine = NSBezierPath()
-        nowLine.move(to: NSPoint(x: nowX, y: sy(0)))
-        nowLine.line(to: NSPoint(x: nowX, y: sy(108)))
-        nowLine.lineWidth = 0.8
-        nowLine.setLineDash([2, 2], count: 2, phase: 0)
-        adaptiveColor(NSColor.black.withAlphaComponent(0.18), NSColor.white.withAlphaComponent(0.24)).setStroke()
-        nowLine.stroke()
-
-        // Claude & GPT pre-bonus segments (faded purple) + independent bonus reset marker
-        let claudePurple = NSColor(hex: 0xA78BFA)
-        for seg in m.claudePreBonusSegments where seg.count >= 2 {
-            let preLine = stepPath(from: seg, monotonic: true)
-            preLine.lineWidth = 1.3
-            preLine.lineJoinStyle = .miter
-            preLine.setLineDash([2.5, 2], count: 2, phase: 0)
-            claudePurple.withAlphaComponent(0.42).setStroke()
-            preLine.stroke()
-        }
-        for cbDay in m.claudeBonusResetDays {
-            let cbx = sx(cbDay)
-            let cbLine = NSBezierPath()
-            cbLine.move(to: NSPoint(x: cbx, y: sy(0)))
-            cbLine.line(to: NSPoint(x: cbx, y: sy(100)))
-            cbLine.lineWidth = 0.9
-            cbLine.setLineDash([2, 2], count: 2, phase: 0)
-            claudePurple.withAlphaComponent(0.75).setStroke()
-            cbLine.stroke()
-        }
-
-        // Claude & GPT monotonic step curve on the SAME real calendar timeline (ends at nowX)
-        let cPts = m.claudeCurvePoints
-        if cPts.count >= 2 && (m.claudeWeekUsed > 0 || m.claudeHasBonusReset) {
-            let cLine = stepPath(from: cPts, monotonic: true)
-            cLine.lineWidth = 1.7
-            cLine.lineJoinStyle = .miter
-            cLine.lineCapStyle = .round
-            claudePurple.setStroke()
-            cLine.stroke()
-            let cNowY = sy(Double(m.claudeWeekUsed))
-            let cDot = NSBezierPath(ovalIn: NSRect(x: nowX - 3, y: cNowY - 3, width: 6, height: 6))
-            claudePurple.setFill()
-            cDot.fill()
-        }
-        // Subtle purple tick where Claude/GPT's own periodic cycle resets on this timeline
-        if let cReset = m.claudeResetTime {
-            let start = m.resetTime.addingTimeInterval(-7 * 86_400)
-            let cResetDay = cReset.timeIntervalSince(start) / 86_400.0
-            if cResetDay > 0.1 && cResetDay < 6.95 {
-                let rx = sx(cResetDay)
-                let tick = NSBezierPath()
-                tick.move(to: NSPoint(x: rx, y: sy(0)))
-                tick.line(to: NSPoint(x: rx, y: sy(10)))
-                tick.lineWidth = 1.4
-                claudePurple.withAlphaComponent(0.8).setStroke()
-                tick.stroke()
+            while curDayIdx < 7 {
+                let sD = max(startD, Double(curDayIdx))
+                let eD = min(endD, Double(curDayIdx + 1))
+                if eD > sD + 0.002 {
+                    let sDate = todayStart.addingTimeInterval(sD * 86_400)
+                    let eDate = todayStart.addingTimeInterval(eD * 86_400)
+                    let offParts = AntigravityQuotaMetrics.offWindowIntervals(within: sDate, to: eDate, calendar: cal)
+                    if !offParts.isEmpty && (eD - sD) > 0.25 {
+                        // Split segment at off-window boundaries so line visually stays flat across Off
+                        let bounds: [Date] = [sDate] + offParts.flatMap { [$0.0, $0.1] } + [eDate]
+                        for idx in stride(from: 0, to: bounds.count - 1, by: 1) {
+                            let bs = bounds[idx], be = bounds[idx + 1]
+                            guard be > bs.addingTimeInterval(120) else { continue }
+                            let act = AntigravityQuotaMetrics.activeDays(from: bs, to: be, calendar: cal)
+                            let nextLevel = min(clampMax, level + act * ratePerActiveDay)
+                            let bsd = bs.timeIntervalSince(todayStart) / 86_400.0
+                            let bed = be.timeIntervalSince(todayStart) / 86_400.0
+                            if abs(nextLevel - level) > 0.05 { linePath.line(to: NSPoint(x: sx(bsd), y: sy(nextLevel))) }
+                            linePath.line(to: NSPoint(x: sx(bed), y: sy(nextLevel)))
+                            level = nextLevel
+                        }
+                    } else {
+                        let act = AntigravityQuotaMetrics.activeDays(from: sDate, to: eDate, calendar: cal)
+                        let nextLevel = min(clampMax, level + act * ratePerActiveDay)
+                        if abs(nextLevel - level) > 0.05 {
+                            linePath.line(to: NSPoint(x: sx(sD), y: sy(nextLevel)))
+                        }
+                        linePath.line(to: NSPoint(x: sx(eD), y: sy(nextLevel)))
+                        level = nextLevel
+                        if stepLabels && (eD - sD) >= 0.3 {
+                            labelQueue.append(((sD + eD) / 2.0, level, "~\(Int(level.rounded()))%"))
+                        }
+                    }
+                }
+                if eD >= endD - 0.001 { break }
+                curDayIdx += 1
             }
-        }
 
-        // Pre-bonus-reset segments (faded blue) + bonus reset vertical marker
-        for seg in m.preBonusSegments where seg.count >= 2 {
-            let preLine = stepPath(from: seg, monotonic: true)
-            let preArea = preLine.copy() as! NSBezierPath
-            preArea.line(to: NSPoint(x: sx(seg.last!.0), y: sy(0)))
-            preArea.line(to: NSPoint(x: sx(seg[0].0), y: sy(0)))
-            preArea.close()
-            NSColor(hex: 0x4DA3FF).withAlphaComponent(0.07).setFill()
-            preArea.fill()
-
-            preLine.lineWidth = 1.4
-            preLine.lineJoinStyle = .miter
-            preLine.setLineDash([2.5, 2], count: 2, phase: 0)
-            NSColor(hex: 0x4DA3FF).withAlphaComponent(0.45).setStroke()
-            preLine.stroke()
-        }
-        let bonusColor = NSColor(hex: 0x22B8CF)
-        let bonusLabelAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 8, weight: .semibold), .foregroundColor: bonusColor]
-        for bDay in m.bonusResetDays {
-            let bx = sx(bDay)
-            let bLine = NSBezierPath()
-            bLine.move(to: NSPoint(x: bx, y: sy(0)))
-            bLine.line(to: NSPoint(x: bx, y: sy(104)))
-            bLine.lineWidth = 1.0
-            bLine.setLineDash([2.5, 2], count: 2, phase: 0)
-            bonusColor.withAlphaComponent(0.75).setStroke()
-            bLine.stroke()
-            let blbl = "Bonus" as NSString
-            let bsz = blbl.size(withAttributes: bonusLabelAttrs)
-            let btx = min(sx(7) - bsz.width - 2, max(sx(0) + 2, bx - bsz.width / 2))
-            blbl.draw(at: NSPoint(x: btx, y: sy(108)), withAttributes: bonusLabelAttrs)
-        }
-
-        // Actual monotonic step area + line (Gemini active segment since periodic or bonus reset)
-        let pts = m.curvePoints
-        if pts.count >= 2 {
-            let linePath = stepPath(from: pts, monotonic: true)
             let areaPath = linePath.copy() as! NSBezierPath
-            areaPath.line(to: NSPoint(x: sx(pts.last!.0), y: sy(0)))
-            areaPath.line(to: NSPoint(x: sx(pts[0].0), y: sy(0)))
+            areaPath.line(to: NSPoint(x: sx(endD), y: sy(0)))
+            areaPath.line(to: NSPoint(x: sx(startD), y: sy(0)))
             areaPath.close()
-            NSColor(hex: 0x4DA3FF).withAlphaComponent(0.18).setFill()
+            color.withAlphaComponent(fillAlpha).setFill()
             areaPath.fill()
 
+            linePath.lineWidth = 1.5
+            linePath.lineJoinStyle = .miter
+            linePath.setLineDash([3.5, 2.5], count: 2, phase: 0)
+            color.setStroke()
+            linePath.stroke()
+
+            let lblAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 7.5, weight: .semibold), .foregroundColor: color]
+            if stepLabels {
+                for (midD, yVal, txt) in labelQueue {
+                    let ns = txt as NSString
+                    let sz = ns.size(withAttributes: lblAttrs)
+                    let tx = min(sx(endD) - sz.width - 1, max(sx(startD) + 1, sx(midD) - sz.width / 2))
+                    let ty = max(rect.minY + 10, sy(yVal) - sz.height - 1.5)
+                    ns.draw(at: NSPoint(x: tx, y: ty), withAttributes: lblAttrs)
+                }
+            }
+            if showEndLabel {
+                let ns = "~\(Int(level.rounded()))%" as NSString
+                let sz = ns.size(withAttributes: lblAttrs)
+                let tx = min(sx(7) - sz.width - 2, max(sx(0) + 2, sx(endD) - sz.width - 2))
+                let ty = max(rect.minY + 10, sy(level) - sz.height - 2)
+                ns.draw(at: NSPoint(x: tx, y: ty), withAttributes: lblAttrs)
+            }
+            return level
+        }
+
+        // Actual curve for Today (00:00 → Now)
+        let tPts = m.todayCurvePoints
+        if tPts.count >= 2 {
+            let linePath = NSBezierPath()
+            var curY = tPts[0].1
+            linePath.move(to: NSPoint(x: sx(tPts[0].0), y: sy(curY)))
+            for pt in tPts.dropFirst() {
+                let nextY = max(curY, pt.1)
+                linePath.line(to: NSPoint(x: sx(pt.0), y: sy(curY)))
+                if nextY != curY {
+                    linePath.line(to: NSPoint(x: sx(pt.0), y: sy(nextY)))
+                    curY = nextY
+                }
+            }
             linePath.lineWidth = 1.9
             linePath.lineJoinStyle = .miter
             linePath.lineCapStyle = .round
-            NSColor(hex: 0x4DA3FF).setStroke()
+            thisColor.setStroke()
             linePath.stroke()
         }
 
-        // Dashed daily step-function projection: every remaining day up to the 7-day reset (including rest of today)
-        // steps up proportionally to its active (non-off) time, ending flat on Day 7 at projected %
-        let projYVal = min(112.0, m.projectedAtReset)
-        let curVal = Double(m.geminiWeekUsed)
-        let curFloor = min(6, max(0, Int(floor(m.elapsedDays))))
-        let cycleStartDate = m.resetTime.addingTimeInterval(-7 * 86_400)
-        let projPath = NSBezierPath()
-        projPath.move(to: NSPoint(x: nowX, y: sy(curVal)))
-        // Build segments from `now` through each day boundary up to Day 7 (the 7-day periodic reset)
-        var segBounds: [(Double, Double, Double)] = [] // (startDay, endDay, activeWeight)
-        for day in curFloor..<7 {
-            let sDay = max(m.elapsedDays, Double(day))
-            let eDay = Double(day + 1)
-            guard eDay > sDay + 0.001 else { continue }
-            let sDate = cycleStartDate.addingTimeInterval(sDay * 86_400)
-            let eDate = cycleStartDate.addingTimeInterval(eDay * 86_400)
-            let w = AntigravityQuotaMetrics.activeDays(from: sDate, to: eDate)
-            segBounds.append((sDay, eDay, w))
-        }
-        let totalWeight = max(0.001, segBounds.reduce(0.0) { $0 + $1.2 })
-        let totalRise = projYVal - curVal
-        var level = curVal
-        for (sDay, eDay, w) in segBounds {
-            let nextLevel = min(112.0, level + totalRise * (w / totalWeight))
-            if abs(nextLevel - level) > 0.05 {
-                projPath.line(to: NSPoint(x: sx(sDay), y: sy(nextLevel)))
+        // Vertical "Now" line + clock time at top
+        let nowX = sx(nowDay), nowY = sy(Double(m.geminiWeekUsed))
+        let nowLine = NSBezierPath()
+        nowLine.move(to: NSPoint(x: nowX, y: sy(0)))
+        nowLine.line(to: NSPoint(x: nowX, y: sy(105)))
+        nowLine.lineWidth = 0.9
+        nowLine.setLineDash([2, 2], count: 2, phase: 0)
+        thisColor.withAlphaComponent(0.65).setStroke()
+        nowLine.stroke()
+
+        let clockFmt = DateFormatter()
+        clockFmt.dateFormat = "HH:mm"
+        let nowLabel = clockFmt.string(from: m.now) as NSString
+        let nowAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 7.5, weight: .semibold), .foregroundColor: thisColor]
+        let nsz = nowLabel.size(withAttributes: nowAttrs)
+        nowLabel.draw(at: NSPoint(x: max(sx(0), min(sx(7) - nsz.width, nowX - nsz.width / 2)), y: rect.minY), withAttributes: nowAttrs)
+
+        // Current-cycle forecast (Now → ResetTime)
+        let curEndDate = min(m.resetTime, horizonEnd)
+        let curEndVal = drawStepForecast(
+            from: m.now,
+            startVal: Double(m.geminiWeekUsed),
+            to: curEndDate,
+            ratePerActiveDay: m.projRate,
+            clampMax: 108.0,
+            color: thisColor,
+            fillAlpha: 0.14,
+            showEndLabel: false,
+            stepLabels: true
+        )
+
+        // Green Reset vertical line + endpoint dot if Reset falls inside the 7-day window
+        if resetDay >= 0 && resetDay <= 7.0 {
+            let rx = sx(resetDay)
+            let rLine = NSBezierPath()
+            rLine.move(to: NSPoint(x: rx, y: sy(0)))
+            rLine.line(to: NSPoint(x: rx, y: sy(105)))
+            rLine.lineWidth = 1.2
+            rLine.setLineDash([2.5, 2], count: 2, phase: 0)
+            resetColor.withAlphaComponent(0.85).setStroke()
+            rLine.stroke()
+
+            let rLabel = "Reset \(clockFmt.string(from: m.resetTime))" as NSString
+            let rAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 7.5, weight: .semibold), .foregroundColor: resetColor]
+            let rsz = rLabel.size(withAttributes: rAttrs)
+            let rtx = max(sx(0) + nsz.width + 6, min(sx(7) - rsz.width, rx - rsz.width / 2))
+            rLabel.draw(at: NSPoint(x: rtx, y: rect.minY), withAttributes: rAttrs)
+
+            let endDot = NSBezierPath(ovalIn: NSRect(x: rx - 2.3, y: sy(curEndVal) - 2.3, width: 4.6, height: 4.6))
+            resetColor.setFill()
+            endDot.fill()
+            adaptiveColor(.white, NSColor(hex: 0x1E2026)).setStroke()
+            endDot.lineWidth = 1.0
+            endDot.stroke()
+
+            // Next-cycle forecast starting fresh from 0% right after Reset
+            if horizonEnd > m.resetTime {
+                _ = drawStepForecast(
+                    from: m.resetTime,
+                    startVal: 0,
+                    to: horizonEnd,
+                    ratePerActiveDay: m.projRate,
+                    clampMax: 108.0,
+                    color: nextColor,
+                    fillAlpha: 0.11,
+                    showEndLabel: true,
+                    stepLabels: false
+                )
             }
-            projPath.line(to: NSPoint(x: sx(eDay), y: sy(nextLevel)))
-            level = nextLevel
         }
-        projPath.lineWidth = 1.4
-        projPath.setLineDash([3, 2.5], count: 2, phase: 0)
-        projPath.lineJoinStyle = .miter
-        m.projColor.setStroke()
-        projPath.stroke()
-
-        // Small endpoint dot on Day 7 plateau
-        let endDot = NSBezierPath(ovalIn: NSRect(x: sx(7) - 2.25, y: sy(projYVal) - 2.25, width: 4.5, height: 4.5))
-        m.projColor.setFill()
-        endDot.fill()
-
-        // Projected % label tucked cleanly below the final day plateau
-        let projLabel = "~\(Int(m.projectedAtReset.rounded()))%" as NSString
-        let projAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .semibold), .foregroundColor: m.projColor]
-        let psz = projLabel.size(withAttributes: projAttrs)
-        projLabel.draw(at: NSPoint(x: sx(7) - psz.width - 4, y: min(sy(0) - psz.height - 2, sy(projYVal) + 4)), withAttributes: projAttrs)
 
         // "Now" dot with ring
-        let ringColor = adaptiveColor(.white, NSColor(hex: 0x2A2B30))
-        let dotRect = NSRect(x: nowX - 3.5, y: nowY - 3.5, width: 7, height: 7)
-        let dot = NSBezierPath(ovalIn: dotRect)
-        NSColor(hex: 0x4DA3FF).setFill()
+        let ringColor = adaptiveColor(.white, NSColor(hex: 0x1E2026))
+        let dot = NSBezierPath(ovalIn: NSRect(x: nowX - 3.3, y: nowY - 3.3, width: 6.6, height: 6.6))
+        thisColor.setFill()
         dot.fill()
         ringColor.setStroke()
-        dot.lineWidth = 1.5
+        dot.lineWidth = 1.4
         dot.stroke()
 
-        // Real calendar weekday ticks along X axis
-        let dayFmt = DateFormatter()
-        dayFmt.dateFormat = "EEE d"
-        let start = m.resetTime.addingTimeInterval(-7 * 86_400)
-        let dayAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 9, weight: .regular), .foregroundColor: NSColor.tertiaryLabelColor]
-        for day in [0.0, 2.0, 4.0, 7.0] {
-            let lbl = dayFmt.string(from: start.addingTimeInterval(day * 86_400)) as NSString
-            let sz = lbl.size(withAttributes: dayAttrs)
-            let tx: CGFloat
-            if day == 0 { tx = sx(day) }
-            else if day == 7 { tx = sx(day) - sz.width }
-            else { tx = sx(day) - sz.width / 2 }
-            lbl.draw(at: NSPoint(x: tx, y: rect.maxY - sz.height - 1), withAttributes: dayAttrs)
+        // X-axis weekday labels starting with Today on the left
+        let wdFmt = DateFormatter()
+        wdFmt.dateFormat = "EEE"
+        let resetDayIdx = Int(floor(resetDay))
+        for dayIdx in 0..<7 {
+            let isToday = (dayIdx == 0)
+            let isReset = (dayIdx == resetDayIdx && resetDay >= 0 && resetDay < 7.0)
+            let dayDate = todayStart.addingTimeInterval(Double(dayIdx) * 86_400)
+            let text: String
+            let color: NSColor
+            let weight: NSFont.Weight
+            if isToday {
+                text = isReset ? "Today·Rst" : "Today"
+                color = thisColor
+                weight = .bold
+            } else if isReset {
+                text = "\(wdFmt.string(from: dayDate))·Rst"
+                color = resetColor
+                weight = .semibold
+            } else {
+                text = wdFmt.string(from: dayDate)
+                color = .tertiaryLabelColor
+                weight = .regular
+            }
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 8.2, weight: weight), .foregroundColor: color]
+            let ns = text as NSString
+            let sz = ns.size(withAttributes: attrs)
+            let midX = (sx(Double(dayIdx)) + sx(Double(dayIdx + 1))) / 2.0
+            let tx = max(sx(0), min(sx(7) - sz.width, midX - sz.width / 2.0))
+            ns.draw(at: NSPoint(x: tx, y: rect.maxY - sz.height - 0.5), withAttributes: attrs)
         }
     }
 
@@ -6275,6 +6310,9 @@ struct AntigravityQuotaMetrics {
     var deltaText: String
     var isEvening: Bool
     var curvePoints: [(Double, Double)]
+    var todayCurvePoints: [(Double, Double)]
+    var now: Date
+    var projRate: Double
     var preBonusSegments: [[(Double, Double)]]
     var bonusResetDays: [Double]
     var hasBonusReset: Bool { !bonusResetDays.isEmpty }
@@ -6537,6 +6575,26 @@ struct AntigravityQuotaMetrics {
         let startOfToday = cal.startOfDay(for: now)
         let deltaFloor = latestBonusResetAt.map { max($0, startOfToday) } ?? startOfToday
         let cDeltaFloor = latestClaudeBonusResetAt.map { max($0, startOfToday) } ?? startOfToday
+        // Today's actual Gemini weekly curve mapped onto [0, 1] since local midnight (respecting any bonus reset today)
+        let todayFloor = latestBonusResetAt.map { max($0, startOfToday) } ?? startOfToday
+        let todaySamples = sameGeminiCycle.filter { $0.at >= todayFloor && $0.at <= now }
+        var todayPts: [(Double, Double)] = []
+        if let first = todaySamples.first {
+            let startD = max(0, min(1, first.at.timeIntervalSince(startOfToday) / 86_400.0))
+            if latestBonusResetAt != nil && latestBonusResetAt! >= startOfToday {
+                todayPts.append((0, 0))
+            } else {
+                todayPts.append((0, Double(first.geminiWeekUsed)))
+            }
+            todayPts.append((startD, Double(first.geminiWeekUsed)))
+            for item in todaySamples.dropFirst() {
+                let d = max(0, min(1, item.at.timeIntervalSince(startOfToday) / 86_400.0))
+                todayPts.append((d, Double(item.geminiWeekUsed)))
+            }
+        } else {
+            todayPts.append((0, latestBonusResetAt != nil && latestBonusResetAt! >= startOfToday ? 0 : Double(gUsed)))
+        }
+        todayPts.append((max(0, min(1, now.timeIntervalSince(startOfToday) / 86_400.0)), Double(gUsed)))
         let deltaText: String
         if let latestBonusResetAt, latestBonusResetAt >= startOfToday {
             deltaText = "+\(gUsed)% G after bonus"
@@ -6586,6 +6644,9 @@ struct AntigravityQuotaMetrics {
             deltaText: deltaText,
             isEvening: isEvening,
             curvePoints: pts,
+            todayCurvePoints: todayPts,
+            now: now,
+            projRate: projRate,
             preBonusSegments: preBonusSegments,
             bonusResetDays: bonusResetDays,
             offWindowDays: offWindowDays,
