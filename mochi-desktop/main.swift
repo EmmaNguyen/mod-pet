@@ -2912,7 +2912,7 @@ final class UsagePanelView: NSView {
                         multiClaude.map { max($0.fiveHour, $0.week) } ?? 0,
                         multiCursor?.percent ?? 0,
                         multiKiro?.usedPercent ?? 0)
-        var y = drawCompactHeader(title: "Usage", subtitle: "used", worst: worst, pad: pad, inner: inner, y: 10, draw: draw)
+        var y = drawCompactHeader(title: "Usage", subtitle: "", worst: worst, pad: pad, inner: inner, y: 10, draw: draw)
 
         // Single flat Antigravity card (no inner boxes or divider lines)
         let cardPad: CGFloat = 9
@@ -2991,7 +2991,7 @@ final class UsagePanelView: NSView {
         let pad: CGFloat = 12
         let inner = Self.width - pad * 2
         let worst = agy.usedPercent
-        var y = drawCompactHeader(title: "Antigravity", subtitle: "used", worst: worst, pad: pad, inner: inner, y: 10, draw: draw) {
+        var y = drawCompactHeader(title: "Antigravity", subtitle: "", worst: worst, pad: pad, inner: inner, y: 10, draw: draw) {
             drawAntigravityMark(in: $0, color: .labelColor)
         }
 
@@ -3234,7 +3234,7 @@ final class BriefView: NSView {
         func drawBarRow(label: String, bold: Bool, used: Int, rightSub: String, color: NSColor, tickPct: Double?) {
             let lFont = NSFont.systemFont(ofSize: 11, weight: bold ? .semibold : .medium)
             drawLine(label, lFont, bold ? .labelColor : .secondaryLabelColor, x: pad + cp, y: cy, width: cw * 0.48, draw: draw)
-            let rightText = "\(used)% used · \(rightSub)"
+            let rightText = "\(used)% · \(rightSub)"
             let rFont = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
             drawLine(rightText, rFont, .secondaryLabelColor, x: pad + cp + cw * 0.42, y: cy + 0.5, width: cw * 0.58, align: .right, draw: draw)
             let barY = cy + 16
@@ -9469,7 +9469,7 @@ func playAtTwoThirds(_ sound: NSSound?) {
         showUsagePanel(accent: Usage.color(worst))
         hideBubble?.invalidate()
         guard !updating else { return }
-        hideBubble = Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in
+        hideBubble = Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { [weak self] _ in
             self?.bubble.orderOut(nil)
             self?.placeCards()
         }
@@ -9494,7 +9494,7 @@ func playAtTwoThirds(_ sound: NSSound?) {
         showUsagePanel(accent: Usage.color(agy.usedPercent))
         hideBubble?.invalidate()
         guard !updating else { return }
-        hideBubble = Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in
+        hideBubble = Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { [weak self] _ in
             self?.bubble.orderOut(nil)
             self?.placeCards()
         }
@@ -9566,7 +9566,7 @@ func playAtTwoThirds(_ sound: NSSound?) {
         showUsagePanel(accent: Usage.color(max(kiro.usedPercent, usagePanel.kiroCursor?.percent ?? 0)))
         hideBubble?.invalidate()
         guard !updating else { return }
-        hideBubble = Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in
+        hideBubble = Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { [weak self] _ in
             self?.bubble.orderOut(nil)
             self?.placeCards()
         }
@@ -9714,7 +9714,7 @@ func playAtTwoThirds(_ sound: NSSound?) {
         // It stays up long enough to read the progress line, and stays open while a fresh reading is on its way
         hideBubble?.invalidate()
         guard !updating else { return }
-        let stay: TimeInterval = usagePanel.progress.count >= 2 ? 45 : 15
+        let stay: TimeInterval = usagePanel.progress.count >= 2 ? 45 : 5
         hideBubble = Timer.scheduledTimer(withTimeInterval: stay, repeats: false) { [weak self] _ in
             self?.bubble.orderOut(nil)
             self?.placeCards()
