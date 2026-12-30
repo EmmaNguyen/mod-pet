@@ -3486,12 +3486,30 @@ final class BriefView: NSView {
 
             let lblAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 7.5, weight: .semibold), .foregroundColor: color]
             if stepLabels {
-                for (midD, yVal, txt) in labelQueue {
-                    let ns = txt as NSString
+                let remainingSpanD = endD - startD
+                if remainingSpanD < 1.0 {
+                    // Tight window before reset: draw only the final projected total cleanly beside the step
+                    let ns = "~\(Int(level.rounded()))%" as NSString
                     let sz = ns.size(withAttributes: lblAttrs)
-                    let tx = min(sx(endD) - sz.width - 1, max(sx(startD) + 1, sx(midD) - sz.width / 2))
-                    let ty = max(rect.minY + 10, sy(yVal) - sz.height - 1.5)
+                    let prefersRight = sx(endD) + 5 + sz.width <= sx(7)
+                    let tx = prefersRight ? sx(endD) + 5 : max(sx(0) + 2, sx(endD) - sz.width - 2)
+                    let ty = level >= 75
+                        ? min(sy(0) - sz.height - 2, sy(level) + 3)
+                        : max(rect.minY + 11, sy(level) - sz.height - 2)
                     ns.draw(at: NSPoint(x: tx, y: ty), withAttributes: lblAttrs)
+                } else {
+                    var lastMaxX: CGFloat = -1000
+                    for (midD, yVal, txt) in labelQueue {
+                        let ns = txt as NSString
+                        let sz = ns.size(withAttributes: lblAttrs)
+                        let tx = min(sx(endD) - sz.width - 1, max(sx(startD) + 1, sx(midD) - sz.width / 2))
+                        guard tx >= lastMaxX + 4 else { continue }
+                        let ty = yVal >= 85
+                            ? min(sy(0) - sz.height - 2, sy(yVal) + 3)
+                            : max(rect.minY + 11, sy(yVal) - sz.height - 1.5)
+                        ns.draw(at: NSPoint(x: tx, y: ty), withAttributes: lblAttrs)
+                        lastMaxX = tx + sz.width
+                    }
                 }
             }
             if showEndLabel {
@@ -3540,7 +3558,38 @@ final class BriefView: NSView {
         let nowLabel = clockFmt.string(from: m.now) as NSString
         let nowAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 7.5, weight: .semibold), .foregroundColor: thisColor]
         let nsz = nowLabel.size(withAttributes: nowAttrs)
-        nowLabel.draw(at: NSPoint(x: max(sx(0), min(sx(7) - nsz.width, nowX - nsz.width / 2)), y: rect.minY), withAttributes: nowAttrs)
+
+        let hasResetInWindow = resetDay >= 0 && resetDay <= 7.0
+        let rx = sx(resetDay)
+        let rAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 7.5, weight: .semibold), .foregroundColor: resetColor]
+        let fullRLabel = "Reset \(clockFmt.string(from: m.resetTime))" as NSString
+        let shortRLabel = clockFmt.string(from: m.resetTime) as NSString
+        let fullRSz = fullRLabel.size(withAttributes: rAttrs)
+
+        // Position `Now` and `Reset` top labels without ever overlapping
+        var nowXLabel = max(sx(0), min(sx(7) - nsz.width, nowX - nsz.width / 2))
+        var chosenRLabel = fullRLabel
+        var rsz = fullRSz
+        var rtx = max(sx(0), min(sx(7) - rsz.width, rx - rsz.width / 2))
+        if hasResetInWindow {
+            let minGap: CGFloat = 6
+            let centeredCollides = (nowXLabel + nsz.width + minGap > rtx) && (rtx + rsz.width + minGap > nowXLabel)
+            if centeredCollides {
+                // Anchor Now to the left of nowX, and Reset to the right of rx
+                nowXLabel = max(sx(0), nowX - nsz.width - 2)
+                rtx = min(sx(7) - rsz.width, rx + 2)
+                // If still tight, push Reset past Now's right edge; shorten to HH:mm if it would clip
+                if rtx < nowXLabel + nsz.width + minGap {
+                    rtx = nowXLabel + nsz.width + minGap
+                    if rtx + rsz.width > sx(7) {
+                        chosenRLabel = shortRLabel
+                        rsz = shortRLabel.size(withAttributes: rAttrs)
+                        rtx = min(sx(7) - rsz.width, nowXLabel + nsz.width + minGap)
+                    }
+                }
+            }
+        }
+        nowLabel.draw(at: NSPoint(x: nowXLabel, y: rect.minY), withAttributes: nowAttrs)
 
         // Current-cycle forecast (Now → ResetTime)
         let curEndDate = min(m.resetTime, horizonEnd)
@@ -3557,8 +3606,7 @@ final class BriefView: NSView {
         )
 
         // Green Reset vertical line + endpoint dot if Reset falls inside the 7-day window
-        if resetDay >= 0 && resetDay <= 7.0 {
-            let rx = sx(resetDay)
+        if hasResetInWindow {
             let rLine = NSBezierPath()
             rLine.move(to: NSPoint(x: rx, y: sy(0)))
             rLine.line(to: NSPoint(x: rx, y: sy(105)))
@@ -3567,11 +3615,7 @@ final class BriefView: NSView {
             resetColor.withAlphaComponent(0.85).setStroke()
             rLine.stroke()
 
-            let rLabel = "Reset \(clockFmt.string(from: m.resetTime))" as NSString
-            let rAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 7.5, weight: .semibold), .foregroundColor: resetColor]
-            let rsz = rLabel.size(withAttributes: rAttrs)
-            let rtx = max(sx(0) + nsz.width + 6, min(sx(7) - rsz.width, rx - rsz.width / 2))
-            rLabel.draw(at: NSPoint(x: rtx, y: rect.minY), withAttributes: rAttrs)
+            chosenRLabel.draw(at: NSPoint(x: rtx, y: rect.minY), withAttributes: rAttrs)
 
             let endDot = NSBezierPath(ovalIn: NSRect(x: rx - 2.3, y: sy(curEndVal) - 2.3, width: 4.6, height: 4.6))
             resetColor.setFill()
