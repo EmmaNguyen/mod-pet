@@ -3193,12 +3193,8 @@ final class BriefView: NSView {
         // Subcard sizing
         let cp: CGFloat = 11
         let cw = inner - cp * 2
-        let tipFont = NSFont.systemFont(ofSize: 10.5, weight: .regular)
-        let tipAttr = tipAttributedString(metrics: m, font: tipFont)
-        let tipBounds = tipAttr.boundingRect(with: NSSize(width: cw - 16, height: 80), options: [.usesLineFragmentOrigin, .usesFontLeading])
-        let tipH = max(24, ceil(tipBounds.height) + 11)
         let graphH: CGFloat = expanded ? 92 : 0
-        let cardH: CGFloat = cp + 22 + 3 * 24 + 14 + graphH + (expanded ? 8 : 2) + tipH + cp
+        let cardH: CGFloat = cp + 22 + 3 * 24 + 14 + graphH + cp
 
         let cardRect = NSRect(x: pad, y: y, width: inner, height: cardH)
         if draw {
@@ -3226,7 +3222,7 @@ final class BriefView: NSView {
         drawLine(pillText, pillFont, m.pillForeground, x: pillRect.minX, y: pillRect.minY + 2, width: pillRect.width, align: .center, draw: draw)
 
         let resetFont = NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
-        let resetLine = m.claudeRemainingText.map { "G \(m.remainingText) · C/G \($0)" } ?? "Resets in \(m.remainingText)"
+        let resetLine = m.claudeRemainingText.map { "G \(m.remainingText) · C/G \($0)" } ?? "G \(m.remainingText) · C/G fresh"
         drawLine(resetLine, resetFont, .secondaryLabelColor, x: pillRect.maxX + 6, y: cy + 2, width: cw - pillW - 6, align: .right, draw: draw)
         cy += 24
 
@@ -3263,8 +3259,9 @@ final class BriefView: NSView {
         drawBarRow(label: "Gemini · Weekly", bold: true, used: m.geminiWeekUsed, rightSub: "\(m.geminiWeekLeft)% left", color: m.barColor, tickPct: m.elapsedPercent)
         let g5Color: NSColor = m.gemini5hUsed >= 85 ? NSColor(hex: 0xE03131) : (m.gemini5hUsed >= 65 ? NSColor(hex: 0xF08C00) : NSColor(hex: 0x30C24B))
         drawBarRow(label: "Gemini · 5-Hour", bold: false, used: m.gemini5hUsed, rightSub: "\(m.gemini5hLeft)% left", color: g5Color, tickPct: nil)
-        let cSub = m.claudeHasBonusReset ? "bonus · 5h \(m.claude5hLeft)%" : "5h \(m.claude5hLeft)% left"
-        drawBarRow(label: "Claude & GPT", bold: false, used: m.claudeWeekUsed, rightSub: cSub, color: claudeColor, tickPct: m.claudeElapsedPercent)
+        let cIsFresh = m.claudeResetTime == nil && m.claudeWeekUsed == 0
+        let cSub = cIsFresh ? "fresh (5h \(m.claude5hLeft)%)" : (m.claudeHasBonusReset ? "bonus · 5h \(m.claude5hLeft)%" : "5h \(m.claude5hLeft)% left")
+        drawBarRow(label: "Claude & GPT", bold: false, used: m.claudeWeekUsed, rightSub: cSub, color: claudeColor, tickPct: cIsFresh ? nil : m.claudeElapsedPercent)
 
         // Cycle elapsed micro caption
         let capFont = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular)
@@ -3288,58 +3285,34 @@ final class BriefView: NSView {
             }
             cy += 6
             drawLine("Gemini 7-day forecast", .systemFont(ofSize: 10.5, weight: .semibold), .secondaryLabelColor, x: pad + cp, y: cy, width: cw * 0.48, draw: draw)
-            let legendFont = NSFont.systemFont(ofSize: 9.5, weight: .medium)
-            drawLine("This · Rst · Next · Off", legendFont, .tertiaryLabelColor, x: pad + cp + cw * 0.45, y: cy + 0.5, width: cw * 0.55, align: .right, draw: draw)
+            if draw {
+                let thisDotCol: NSColor = m.hasBonusReset ? NSColor(hex: 0x22B8CF) : m.barColor
+                let legendItems: [(String, NSColor)] = [
+                    ("This", thisDotCol),
+                    ("Reset", NSColor(hex: 0x51CF66)),
+                    ("Next", NSColor(hex: 0x94A3B8)),
+                    ("Off", adaptiveColor(NSColor.black.withAlphaComponent(0.25), NSColor.white.withAlphaComponent(0.32)))
+                ]
+                let lf = NSFont.systemFont(ofSize: 9, weight: .medium)
+                var lx = pad + cp + cw
+                for (name, col) in legendItems.reversed() {
+                    let nw = ceil((name as NSString).size(withAttributes: [.font: lf]).width)
+                    lx -= nw
+                    drawLine(name, lf, .tertiaryLabelColor, x: lx, y: cy + 0.5, width: nw + 1, draw: true)
+                    lx -= 9
+                    col.setFill()
+                    NSBezierPath(ovalIn: NSRect(x: lx + 1, y: cy + 4, width: 5, height: 5)).fill()
+                    lx -= 5
+                }
+            }
             cy += 15
             if draw {
                 drawPaceGraph(metrics: m, in: NSRect(x: pad + cp, y: cy, width: cw, height: 68))
             }
             cy += 74
-        } else {
-            cy += 2
-        }
-
-        // Actionable one-line budget tip
-        let tipRect = NSRect(x: pad + cp, y: cy, width: cw, height: tipH)
-        if draw {
-            m.tipBackground.setFill()
-            let tp = NSBezierPath(roundedRect: tipRect, xRadius: 8, yRadius: 8)
-            tp.fill()
-            tp.lineWidth = 0.6
-            m.tipBorder.setStroke()
-            tp.stroke()
-            tipAttr.draw(in: NSRect(x: tipRect.minX + 8, y: tipRect.minY + 5.5, width: tipRect.width - 16, height: tipRect.height - 9))
         }
 
         return y + cardH
-    }
-
-    private func tipAttributedString(metrics m: AntigravityQuotaMetrics, font: NSFont) -> NSAttributedString {
-        let boldFont = NSFont.systemFont(ofSize: font.pointSize, weight: .semibold)
-        let para = NSMutableParagraphStyle()
-        para.lineSpacing = 1.5
-        let out = NSMutableAttributedString()
-        let baseAttrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: m.tipForeground, .paragraphStyle: para]
-        let boldAttrs: [NSAttributedString.Key: Any] = [.font: boldFont, .foregroundColor: m.tipForeground, .paragraphStyle: para]
-        if m.hasBonusReset {
-            out.append(NSAttributedString(string: "Bonus reset! Safe cap: ", attributes: baseAttrs))
-            out.append(NSAttributedString(string: String(format: "%.1f%%/active day", m.dailyBudget), attributes: boldAttrs))
-            out.append(NSAttributedString(string: " (proj. ~\(Int(m.projectedAtReset.rounded()))% at \(m.resetClockText)).", attributes: baseAttrs))
-        } else if m.isEvening {
-            out.append(NSAttributedString(string: "Tomorrow's cap: ", attributes: baseAttrs))
-            out.append(NSAttributedString(string: String(format: "%.1f%%/day", m.dailyBudget), attributes: boldAttrs))
-            out.append(NSAttributedString(string: " (proj. \(Int(m.projectedAtReset.rounded()))% at reset, off Sat PM–Sun AM).", attributes: baseAttrs))
-        } else {
-            out.append(NSAttributedString(string: "Safe cap: ", attributes: baseAttrs))
-            out.append(NSAttributedString(string: String(format: "%.1f%%/active day", m.dailyBudget), attributes: boldAttrs))
-            out.append(NSAttributedString(string: " (off Sat PM–Sun AM).", attributes: baseAttrs))
-        }
-        if m.claudeWeekLeft >= 20 {
-            out.append(NSAttributedString(string: " Route tests & reviews to Claude/GPT (", attributes: baseAttrs))
-            out.append(NSAttributedString(string: "\(m.claudeWeekLeft)% left", attributes: boldAttrs))
-            out.append(NSAttributedString(string: ").", attributes: baseAttrs))
-        }
-        return out
     }
 
     private func drawPaceGraph(metrics m: AntigravityQuotaMetrics, in rect: NSRect) {
@@ -3357,7 +3330,7 @@ final class BriefView: NSView {
         let resetDay = m.resetTime.timeIntervalSince(todayStart) / 86_400.0
 
         let thisColor: NSColor = m.hasBonusReset ? NSColor(hex: 0x22B8CF) : m.barColor
-        let nextColor = NSColor(hex: 0x4DA3FF)
+        let nextColor = NSColor(hex: 0x94A3B8)
         let resetColor = NSColor(hex: 0x51CF66)
 
         // Subtle Today column highlight ([0, 1])
@@ -3488,15 +3461,14 @@ final class BriefView: NSView {
             if stepLabels {
                 let remainingSpanD = endD - startD
                 if remainingSpanD < 1.0 {
-                    // Tight window before reset: draw only the final projected total cleanly beside the step
+                    // Tight window before reset: draw only the final projected total right beside the Reset dot in green
+                    let endLblAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 7.5, weight: .semibold), .foregroundColor: resetColor]
                     let ns = "~\(Int(level.rounded()))%" as NSString
-                    let sz = ns.size(withAttributes: lblAttrs)
+                    let sz = ns.size(withAttributes: endLblAttrs)
                     let prefersRight = sx(endD) + 5 + sz.width <= sx(7)
                     let tx = prefersRight ? sx(endD) + 5 : max(sx(0) + 2, sx(endD) - sz.width - 2)
-                    let ty = level >= 75
-                        ? min(sy(0) - sz.height - 2, sy(level) + 3)
-                        : max(rect.minY + 11, sy(level) - sz.height - 2)
-                    ns.draw(at: NSPoint(x: tx, y: ty), withAttributes: lblAttrs)
+                    let ty = max(rect.minY + 11, min(sy(0) - sz.height - 2, sy(level) - sz.height / 2))
+                    ns.draw(at: NSPoint(x: tx, y: ty), withAttributes: endLblAttrs)
                 } else {
                     var lastMaxX: CGFloat = -1000
                     for (midD, yVal, txt) in labelQueue {
