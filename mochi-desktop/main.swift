@@ -5085,7 +5085,7 @@ func briefContent(kind: String, chats: [Chat], log: DayLog, now: Date, offer: Re
             let claude = dayWorking(record, host: .claude)
             let cursor = cursorWorking(on: key, log: log, transcriptTotals: transcripts)
             let kiroTime = kiro?.secondsByDay[key] ?? 0
-            let agyTime = max(record.antigravityWorking, antigravity?.secondsByDay[key] ?? 0)
+            let agyTime = record.antigravityWorking > 0 ? record.antigravityWorking : (antigravity?.secondsByDay[key] ?? 0)
             return BriefBar(label: names.string(from: date), seconds: claude + cursor + kiroTime + agyTime,
                             claudeSeconds: claude, cursorSeconds: cursor, isToday: key == todayKey, kiroSeconds: kiroTime, antigravitySeconds: agyTime)
         }
@@ -7587,9 +7587,9 @@ func readAntigravityBrief(now: Date = Date()) -> AntigravityBrief {
         sessions.append(AntigravitySession(id: id, title: title, status: status, updatedAt: updatedAt))
 
         let userAt = parseAntigravityTimestamp(row["last_user_input_time"] as? String)
-        let steps = (row["step_count"] as? NSNumber)?.intValue ?? 0
         let span = userAt.map { Int(updatedAt.timeIntervalSince($0)) } ?? 0
-        let active = max(min(7200, span), min(5400, max(60, steps * 8)))
+        // Use only the latest turn span (never cumulative all-time step_count) as fallback when Mochi wasn't open
+        let active = min(7200, max(60, span))
         secondsByDay[dayKey(updatedAt), default: 0] += active
     }
     return AntigravityBrief(sessions: sessions, secondsByDay: secondsByDay)
@@ -8097,7 +8097,7 @@ func dayWorking(_ record: DayRecord, host: CompanionHost) -> Int {
 /// All working time on a day: Claude, Cursor, Kiro and Antigravity. The morning brief's Yesterday and the wrap-up's today both use it
 func dayWorkingTotal(on day: String, log: DayLog, cursorTranscripts: [String: Int], kiroByDay: [String: Int]?, antigravityByDay: [String: Int]? = nil) -> Int {
     let record = log[day] ?? DayRecord()
-    let agy = max(record.antigravityWorking, antigravityByDay?[day] ?? 0)
+    let agy = record.antigravityWorking > 0 ? record.antigravityWorking : (antigravityByDay?[day] ?? 0)
     return dayWorking(record, host: .claude) + cursorWorking(on: day, log: log, transcriptTotals: cursorTranscripts)
         + (kiroByDay?[day] ?? 0) + agy
 }
