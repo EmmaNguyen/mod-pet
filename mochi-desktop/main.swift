@@ -5085,7 +5085,7 @@ func briefContent(kind: String, chats: [Chat], log: DayLog, now: Date, offer: Re
             let claude = dayWorking(record, host: .claude)
             let cursor = cursorWorking(on: key, log: log, transcriptTotals: transcripts)
             let kiroTime = kiro?.secondsByDay[key] ?? 0
-            let agyTime = record.antigravityWorking > 0 ? record.antigravityWorking : (antigravity?.secondsByDay[key] ?? 0)
+            let agyTime = max(record.antigravityWorking, antigravity?.secondsByDay[key] ?? 0)
             return BriefBar(label: names.string(from: date), seconds: claude + cursor + kiroTime + agyTime,
                             claudeSeconds: claude, cursorSeconds: cursor, isToday: key == todayKey, kiroSeconds: kiroTime, antigravitySeconds: agyTime)
         }
@@ -6295,6 +6295,35 @@ enum AntigravityQuotaHistory {
         items = items.filter { $0.at >= cutoff }
         if items.count > 2000 { items = Array(items.suffix(2000)) }
         write(items)
+    }
+
+    /// Reconstruct active Antigravity session seconds per day from quota-changing snapshots (gaps ≤ 20 min)
+    static func activeSecondsByDay() -> [String: Int] {
+        let items = read()
+        guard !items.isEmpty else { return [:] }
+        var byDay: [String: [Date]] = [:]
+        var prev: AntigravityQuotaSnapshot? = nil
+        for item in items {
+            let changed = prev.map {
+                $0.geminiWeekUsed != item.geminiWeekUsed ||
+                $0.gemini5hUsed != item.gemini5hUsed ||
+                $0.claudeWeekUsed != item.claudeWeekUsed
+            } ?? true
+            if changed {
+                byDay[dayKey(item.at), default: []].append(item.at)
+            }
+            prev = item
+        }
+        var out: [String: Int] = [:]
+        for (day, times) in byDay where times.count >= 2 {
+            var total = 0.0
+            for i in 1..<times.count {
+                let gap = times[i].timeIntervalSince(times[i - 1])
+                if gap > 0 && gap <= 1200 { total += gap }
+            }
+            if total > 0 { out[day] = Int(total.rounded()) }
+        }
+        return out
     }
 }
 
@@ -7592,6 +7621,9 @@ func readAntigravityBrief(now: Date = Date()) -> AntigravityBrief {
         let active = min(7200, max(60, span))
         secondsByDay[dayKey(updatedAt), default: 0] += active
     }
+    for (day, sec) in AntigravityQuotaHistory.activeSecondsByDay() {
+        secondsByDay[day] = max(secondsByDay[day] ?? 0, sec)
+    }
     return AntigravityBrief(sessions: sessions, secondsByDay: secondsByDay)
 }
 
@@ -8097,7 +8129,7 @@ func dayWorking(_ record: DayRecord, host: CompanionHost) -> Int {
 /// All working time on a day: Claude, Cursor, Kiro and Antigravity. The morning brief's Yesterday and the wrap-up's today both use it
 func dayWorkingTotal(on day: String, log: DayLog, cursorTranscripts: [String: Int], kiroByDay: [String: Int]?, antigravityByDay: [String: Int]? = nil) -> Int {
     let record = log[day] ?? DayRecord()
-    let agy = record.antigravityWorking > 0 ? record.antigravityWorking : (antigravityByDay?[day] ?? 0)
+    let agy = max(record.antigravityWorking, antigravityByDay?[day] ?? 0)
     return dayWorking(record, host: .claude) + cursorWorking(on: day, log: log, transcriptTotals: cursorTranscripts)
         + (kiroByDay?[day] ?? 0) + agy
 }
@@ -9040,7 +9072,7 @@ func playAtTwoThirds(_ sound: NSSound?) {
         runningSince = runningSince.filter { running.contains($0.key) }
         if view.antigravityRunning {
             let agy = antigravityBriefData()
-            if agy.sessions.contains(where: { $0.status == .running }) {
+            if view.antigravityFront || agy.sessions.contains(where: { $0.status == .running }) {
                 let today = dayKey(Date())
                 var record = dayLog[today] ?? DayRecord()
                 record.antigravityWorking += 1
